@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -26,9 +27,18 @@ def normalise_domain(domain: str) -> str:
     return text
 
 
+def _is_ip_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
 def in_domain(host: str, domain: str) -> bool:
-    """True when `host` is `domain` or one of its subdomains. Both are normalised."""
-    return host == domain or host.endswith("." + domain)
+    """True when `host` is `domain` or one of its subdomains. Both are normalised. An IP address
+    has no subdomains and is no one's subdomain: it matches only itself (RFC 6265 section 5.1.3)."""
+    return host == domain or (host.endswith("." + domain) and not _is_ip_address(host))
 
 
 def select(domain: str, names: Iterable[str] | None) -> tuple[str, Callable[[str, str], bool]]:

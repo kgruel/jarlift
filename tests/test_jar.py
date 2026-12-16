@@ -61,7 +61,6 @@ def test_header_is_the_rfc6265_match(items: list[Cookie], scheme: str, host: str
     assert _jar(items).header(f"{scheme}://{host.upper()}{path}?q=1", now=NOW) == "; ".join(map(_pair, sent))
 
 
-@pytest.mark.xfail(strict=True, reason="in_domain suffix-matches an IP address")
 @given(address=st.ip_addresses(v=4), mapped=st.booleans(), labels=st.sampled_from([2, 3]))
 def test_an_ip_address_domain_matches_only_itself(address: object, mapped: bool, labels: int) -> None:
     """RFC 6265 section 5.1.3: a host that is an IP address domain-matches only the same string.
