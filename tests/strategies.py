@@ -20,11 +20,20 @@ secrets = values.map(lambda v: SECRET + v)
 expiries = st.one_of(st.none(), st.integers(min_value=1_000_000_000, max_value=3_000_000_000))
 
 
+# Any text a Cookie accepts: everything but tab, CR, LF and NUL, Unicode line separators included.
+any_text = st.text(st.characters(exclude_characters="\t\r\n\x00"), max_size=12)
+
+
 @st.composite
-def cookies(draw: st.DrawFn, hosts: list[str] = INSIDE) -> Cookie:
+def cookies(
+    draw: st.DrawFn,
+    hosts: list[str] = INSIDE,
+    names: st.SearchStrategy[str] = names,
+    values: st.SearchStrategy[str] = secrets,
+) -> Cookie:
     return Cookie(
         name=draw(names),
-        value=draw(secrets),
+        value=draw(values),
         domain=draw(st.sampled_from(hosts)),
         host_only=draw(st.booleans()),
         path=draw(st.sampled_from(PATHS)),

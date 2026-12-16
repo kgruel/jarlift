@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from strategies import DOMAIN, SECRET, cookies
+from strategies import DOMAIN, SECRET, any_text, cookies
 from yt_dlp.cookies import YoutubeDLCookieJar
 
 from jarlift import Cookie, Jar, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
@@ -86,6 +86,22 @@ def test_read_file_reads_back_what_netscape_file_wrote(items: list[Cookie]) -> N
         jar = read_file(path, domain=DOMAIN)
     assert sorted(map(_ours, jar.cookies()), key=repr) == sorted(map(_ours, items), key=repr)
     assert jar.store == path
+
+
+@pytest.mark.xfail(strict=True, reason="read_file splits lines on Unicode line separators")
+@given(
+    items=st.lists(
+        cookies(names=any_text, values=any_text.map(lambda v: SECRET + v)),
+        max_size=6,
+        unique_by=lambda c: (c.name, c.domain, c.host_only, c.path),
+    )
+)
+def test_read_file_reads_back_any_name_and_value(items: list[Cookie]) -> None:
+    """A Cookie refuses only tab, CR, LF and NUL. Every other character, U+2028, NEL and form
+    feed included, comes back unchanged and does not end the line."""
+    with netscape_file(_jar(items)) as path:
+        jar = read_file(path, domain=DOMAIN)
+    assert list(map(_ours, jar.cookies())) == list(map(_ours, items))
 
 
 def _write(path: Path, text: str, mode: int = 0o600) -> Path:
