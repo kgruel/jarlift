@@ -222,6 +222,17 @@ def test_a_control_character_in_a_value_is_refused_without_the_value(tmp_path: P
     assert SECRET not in str(raised.value)
 
 
+def test_partitioned_cookies_are_left_out(tmp_path: Path) -> None:
+    """A row with a top_frame_site_key is a partitioned third-party cookie: not sent first-party."""
+    store = ChromiumStore(tmp_path / "Default")
+    store.put(Row(DOMAIN, "sid", "first-party"))
+    store.put(Row(DOMAIN, "sid", "partitioned"), top_frame_site_key="https://other.org")
+    try:
+        assert dict(read("chromium", domain=DOMAIN, profile=store.profile)) == {"sid": "first-party"}
+    finally:
+        store.close()
+
+
 def _browser_dir(home: Path, browser: str = "chromium") -> Path:
     return home / ".config" / browser
 

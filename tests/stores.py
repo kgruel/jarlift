@@ -117,14 +117,24 @@ class ChromiumStore:
         self.conn.execute("INSERT INTO meta VALUES ('version', ?)", (str(meta_version),))
         self._clock = 13_300_000_000_000_000
 
-    def put(self, row: Row) -> None:
+    def put(self, row: Row, *, top_frame_site_key: str = "") -> None:
         value, encrypted = encrypt(row, self.meta_version)
         expires = 0 if row.expires is None else (row.expires + WINDOWS_EPOCH_OFFSET) * 1_000_000
         self._clock += 1
         self.conn.execute(
-            "INSERT OR REPLACE INTO cookies (creation_utc, host_key, name, value, encrypted_value, path,"
-            " expires_utc, is_secure) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (self._clock, row.host_key, row.name, value, encrypted, row.path, expires, int(row.secure)),
+            "INSERT OR REPLACE INTO cookies (creation_utc, host_key, top_frame_site_key, name, value,"
+            " encrypted_value, path, expires_utc, is_secure) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                self._clock,
+                row.host_key,
+                top_frame_site_key,
+                row.name,
+                value,
+                encrypted,
+                row.path,
+                expires,
+                int(row.secure),
+            ),
         )
 
     def put_all(self, rows: Iterable[Row]) -> ChromiumStore:
