@@ -15,7 +15,7 @@ from hypothesis import strategies as st
 from strategies import DOMAIN, SECRET, any_text, cookies, names
 from yt_dlp.cookies import YoutubeDLCookieJar
 
-from jarlift import Cookie, Jar, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
+from jarlift import Cookie, Jar, JarliftError, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
 
 unique_cookies = st.lists(cookies(), max_size=10, unique_by=lambda c: (c.name, c.domain, c.host_only, c.path))
 
@@ -189,3 +189,46 @@ def test_read_file_refuses_a_malformed_line_without_quoting_it(tmp_path: Path, l
         read_file(path, domain="example.com")
     assert "line 2" in str(raised.value)
     assert SECRET not in str(raised.value)
+
+
+@pytest.mark.xfail(strict=True, reason="read_file lets Jar's ValueError out for a duplicate cookie")
+def test_read_file_refuses_a_cookie_listed_twice(tmp_path: Path) -> None:
+    line = "\t".join([".example.com", "TRUE", "/", "FALSE", "0", "sid", SECRET + "x"])
+    path = _write(tmp_path / "cookies.txt", f"{line}\n{line.upper().replace('SID', 'sid')}\n")
+    with pytest.raises(StoreUnreadable) as raised:
+        read_file(path, domain="example.com")
+    assert SECRET not in str(raised.value)
+
+
+FIELDS = [
+    [".example.com", "example.com", "www.example.com", ".Example.COM", "#HttpOnly_.example.com", "", "#x"],
+    ["TRUE", "FALSE", "true", ""],
+    ["/", "/a", ""],
+    ["TRUE", "FALSE", "x"],
+    ["0", "1", "-1", "2000000000", "x", "", "99999999999999999999"],
+    ["sid", "SID", "", "tok"],
+    [SECRET, SECRET + "a", ""],
+]
+# Netscape lines of 0 to 8 fields, each field valid or a near miss, and valid lines that often
+# name the same cookie twice.
+near_misses = st.tuples(*(st.sampled_from(f) for f in FIELDS), st.integers(min_value=0, max_value=8)).map(
+    lambda t: "\t".join((*t[:7], "extra")[: t[7]])
+)
+valid = st.tuples(
+    st.sampled_from([(".example.com", "TRUE"), (".Example.COM", "TRUE"), ("www.example.com", "FALSE")]),
+    st.sampled_from(["/", "/a"]),
+    st.sampled_from(["sid", "tok"]),
+).map(lambda t: "\t".join((*t[0], t[1], "FALSE", "0", t[2], SECRET)))
+
+
+@pytest.mark.xfail(strict=True, reason="read_file lets Jar's ValueError out for a duplicate cookie")
+@given(text=st.lists(st.one_of(valid, near_misses, st.text(max_size=20)), max_size=6), crlf=st.booleans())
+def test_read_file_returns_a_jar_or_a_jarlift_error(tmp_path: Path, text: list[str], crlf: bool) -> None:
+    """Whatever a cookie file holds, read_file returns a Jar or raises a JarliftError, without the value."""
+    path = tmp_path / "cookies.txt"
+    path.unlink(missing_ok=True)
+    _write(path, ("\r\n" if crlf else "\n").join(text))
+    try:
+        read_file(path, domain="example.com")
+    except JarliftError as error:
+        assert SECRET not in str(error)
