@@ -10,9 +10,9 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
-from strategies import DOMAIN, SECRET, any_text, cookies, names
+from strategies import DOMAIN, PATHS, REQUEST_HOSTS, SECRET, any_text, cookies, names
 from yt_dlp.cookies import YoutubeDLCookieJar
 
 from jarlift import Cookie, Jar, JarliftError, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
@@ -120,6 +120,30 @@ def test_read_file_reads_back_any_name_and_value(items: list[Cookie]) -> None:
     with netscape_file(_jar(items)) as path:
         jar = read_file(path, domain=DOMAIN)
     assert list(map(_ours, jar.cookies())) == list(map(_ours, items))
+
+
+@pytest.mark.xfail(strict=True, reason="an expiry of 0 is written as 0, the format's session marker")
+@given(
+    items=st.lists(
+        cookies(expiries=st.one_of(st.none(), st.sampled_from([-1, 0, 1]), st.integers(-(2**40), 2**40))),
+        max_size=8,
+        unique_by=lambda c: (c.name, c.domain, c.host_only, c.path),
+    ),
+    scheme=st.sampled_from(["http", "https"]),
+    host=st.sampled_from(REQUEST_HOSTS),
+    path=st.sampled_from(PATHS),
+    now=st.integers(min_value=1, max_value=2**40),
+)
+@example(items=[Cookie("sid", SECRET, DOMAIN, False, "/", False, 0)], scheme="https", host=DOMAIN, path="/", now=100)
+def test_a_tool_reading_the_file_sends_what_the_jar_sends(
+    items: list[Cookie], scheme: str, host: str, path: str, now: int
+) -> None:
+    """Whatever the expiry, the file read back sends the same Cookie header as the jar: an
+    expired cookie stays expired and a session cookie stays a session cookie."""
+    url = f"{scheme}://{host}{path}"
+    with netscape_file(_jar(items)) as written:
+        back = read_file(written, domain=DOMAIN)
+    assert back.header(url, now=now) == _jar(items).header(url, now=now)
 
 
 def _write(path: Path, text: str, mode: int = 0o600) -> Path:

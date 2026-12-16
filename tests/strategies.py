@@ -40,6 +40,7 @@ def cookies(
     hosts: list[str] = INSIDE,
     names: st.SearchStrategy[str] = names,
     values: st.SearchStrategy[str] = secrets,
+    expiries: st.SearchStrategy[int | None] = expiries,
 ) -> Cookie:
     return Cookie(
         name=draw(names),
