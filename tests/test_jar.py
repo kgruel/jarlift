@@ -17,6 +17,8 @@ def _key(c: Cookie) -> tuple[str, str, bool, str]:
 
 
 unique_cookies = st.lists(cookies(), max_size=12, unique_by=_key)
+# Few names, so that one name often sits on two domains or paths.
+few_names = st.lists(cookies(names=st.sampled_from(["sid", "tok"])), max_size=6, unique_by=_key)
 
 
 def _jar(items: list[Cookie]) -> Jar:
@@ -119,6 +121,21 @@ def test_mapping_is_by_name_and_refuses_ambiguity(items: list[Cookie]) -> None:
             assert SECRET not in str(raised.value)
     with pytest.raises(KeyError):
         jar["\x00absent"]
+
+
+@pytest.mark.xfail(strict=True, reason="Mapping.__eq__ reads jar[name], which raises AmbiguousCookie")
+@given(first=few_names, second=few_names, same=st.booleans())
+def test_equality_never_raises(first: list[Cookie], second: list[Cookie], same: bool) -> None:
+    """Two jars are equal when they hold the same cookies in the same order for the same domain,
+    as two OrderedDicts compare. Against another mapping a jar compares by name and value, and an
+    ambiguous jar, which has no single value for a name, equals no other mapping."""
+    a, b = _jar(first), _jar(first if same else second)
+    assert a == a
+    assert (a == b) == (a.cookies() == b.cookies())
+    plain = {c.name: c.value for c in first}
+    ambiguous = len(plain) < len(first)
+    assert (a == plain) == (not ambiguous)
+    assert (plain == a) == (not ambiguous)
 
 
 @given(name=names, value=secrets)
