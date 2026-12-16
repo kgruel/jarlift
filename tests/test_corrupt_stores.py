@@ -12,8 +12,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
-import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 from stores import FIREFOX_SCHEMA, V11_PASSWORD
 from strategies import DOMAIN, INSIDE
@@ -41,6 +40,23 @@ CREATE TABLE cookies(creation_utc, host_key, top_frame_site_key DEFAULT '', name
 """
 
 
+GOOD_FIREFOX: dict[str, tuple[object, bool]] = {
+    "host": (b".example.com", True),
+    "name": (b"sid", True),
+    "value": (b"v", True),
+    "path": (b"/", True),
+    "expiry": (2_000_000_000_000, False),
+    "isSecure": (1, False),
+}
+GOOD_CHROMIUM: dict[str, tuple[object, bool]] = {
+    **{k: v for k, v in GOOD_FIREFOX.items() if k not in ("host", "expiry", "isSecure")},
+    "host_key": (b".example.com", True),
+    "encrypted_value": (b"", False),
+    "expires_utc": (0, False),
+    "is_secure": (1, False),
+}
+
+
 def _cell(value: object, text: bool) -> str:
     return "CAST(? AS TEXT)" if text and isinstance(value, bytes) else "?"
 
@@ -48,7 +64,9 @@ def _cell(value: object, text: bool) -> str:
 def _insert(connection: sqlite3.Connection, table: str, row: dict[str, tuple[object, bool]]) -> None:
     columns = ", ".join(row)
     places = ", ".join(_cell(value, text) for value, text in row.values())
-    connection.execute(f"INSERT INTO {table} ({columns}) VALUES ({places})", [value for value, _ in row.values()])
+    connection.execute(
+        f"INSERT OR REPLACE INTO {table} ({columns}) VALUES ({places})", [value for value, _ in row.values()]
+    )
 
 
 def _row(names: list[str]) -> st.SearchStrategy[dict[str, tuple[object, bool]]]:
@@ -64,13 +82,16 @@ def _read_or_refuse(browser: str, profile: Path) -> None:
         pass
 
 
-@pytest.mark.xfail(strict=True, reason="damaged cells escape as UnicodeDecodeError, ValueError and the like")
 @given(
     rows=st.lists(
         _row(["host_key", "name", "value", "encrypted_value", "path", "expires_utc", "is_secure"]), max_size=3
     ),
     meta=st.one_of(st.sampled_from(["23", "24"]), cells),
 )
+# A subdomain whose host_key is not UTF-8 (UnicodeDecodeError before), and a meta version that is
+# not a number (ValueError before).
+@example(rows=[{**GOOD_CHROMIUM, "host_key": (b"sub\xff.example.com", True)}], meta="24")
+@example(rows=[GOOD_CHROMIUM], meta="bad")
 def test_a_damaged_chromium_store_raises_a_jarlift_error(
     keyring: Callable[[object], None], rows: list[dict[str, tuple[object, bool]]], meta: object
 ) -> None:
@@ -89,11 +110,13 @@ def test_a_damaged_chromium_store_raises_a_jarlift_error(
         _read_or_refuse("chromium", profile)
 
 
-@pytest.mark.xfail(strict=True, reason="damaged cells escape as UnicodeDecodeError, AttributeError and the like")
 @given(
     rows=st.lists(_row(["host", "name", "value", "path", "expiry", "isSecure"]), max_size=3),
     schema=st.sampled_from([15, 16, 17]),
 )
+# NULL in a nullable column (AttributeError before).
+@example(rows=[{**GOOD_FIREFOX, "value": (None, False)}], schema=17)
+@example(rows=[{**GOOD_FIREFOX, "host": (b"sub\xff.example.com", True)}], schema=17)
 def test_a_damaged_firefox_store_raises_a_jarlift_error(
     rows: list[dict[str, tuple[object, bool]]], schema: int
 ) -> None:

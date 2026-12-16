@@ -217,6 +217,45 @@ def _text(raw: bytes) -> str | None:
         return None
 
 
+def _texts(*raws: bytes) -> list[str] | None:
+    """Each of `raws` as UTF-8, or None when any is not."""
+    texts = []
+    for raw in raws:
+        text = _text(raw)
+        if text is None:
+            return None
+        texts.append(text)
+    return texts
+
+
+# The connection returns TEXT and BLOB cells as bytes. A browser writes no NULL or number where a
+# cookie holds text, and no text where it holds a number: such a row is not one jarlift can read.
+
+
+def _sql_type(cell: object) -> str:
+    return {bytes: "text", int: "an integer", float: "a float"}.get(type(cell), "NULL")
+
+
+def _blob(cell: object, column: str, db: Path) -> bytes:
+    if not isinstance(cell, bytes):
+        raise StoreUnreadable(f"{db} has a cookie row whose {column} is {_sql_type(cell)}, not text")
+    return cell
+
+
+def _integer(cell: object, column: str, db: Path, *, null: bool) -> int | None:
+    if isinstance(cell, int) or (null and cell is None):
+        return cell
+    raise StoreUnreadable(f"{db} has a cookie row whose {column} is {_sql_type(cell)}, not an integer")
+
+
+def _meta_version(cell: object, db: Path) -> int:
+    if isinstance(cell, int):
+        return cell
+    if isinstance(cell, bytes) and cell.strip().isdigit():
+        return int(cell)
+    raise StoreUnreadable(f"{db} has a meta version that is {_sql_type(cell)}, not an integer")
+
+
 def decrypt(encrypted: bytes, host_key: bytes, meta_version: int, keys: ChromiumKeys) -> str | None:
     """Decrypt a Chromium value, or return None. Each key is accepted only when the PKCS#7 padding
     is valid, the domain hash matches (meta version 24 and later) and the text is UTF-8."""
@@ -262,13 +301,21 @@ def read_chromium(browser: str, db: Path, layout: ChromiumLayout, domain: str, p
             f" ORDER BY {order}",
             (domain, "." + domain, _like(domain)),
         ).fetchall()
-    meta_version = int(meta[0])
+    meta_version = _meta_version(meta[0], db)
     keys: ChromiumKeys | None = None
     found, failed = [], []
-    for host_key, raw_name, value, encrypted, path, expires_utc, is_secure in rows:
+    for row in rows:
+        host_key, raw_name = _blob(row[0], "host_key", db), _blob(row[1], "name", db)
         name = raw_name.decode("utf-8", "replace")
         if not picks(_host(host_key), name):
             continue
+        value, encrypted, raw_path = (
+            _blob(row[2], "value", db),
+            _blob(row[3], "encrypted_value", db),
+            _blob(row[4], "path", db),
+        )
+        expires_utc = _integer(row[5], "expires_utc", db, null=True)
+        is_secure = _integer(row[6], secure, db, null=False)
         text: str | None
         if value:
             text = _text(value)
@@ -277,11 +324,12 @@ def read_chromium(browser: str, db: Path, layout: ChromiumLayout, domain: str, p
             text = decrypt(encrypted, host_key, meta_version, keys)
         else:
             text = ""
-        if text is None:
+        fields = _texts(raw_name, host_key, raw_path)
+        if text is None or fields is None:
             failed.append(name)
             continue
         expires = expires_utc // 1_000_000 - WINDOWS_EPOCH_OFFSET if expires_utc else None
-        found.append(_cookie(name, text, host_key.decode(), path.decode("utf-8", "replace"), bool(is_secure), expires))
+        found.append(_cookie(fields[0], text, fields[1], fields[2], bool(is_secure), expires))
     _refuse(failed, browser, domain)
     return found
 
@@ -300,16 +348,20 @@ def read_firefox(db: Path, domain: str, picks: Picks) -> list[Cookie]:
             (domain, "." + domain, _like(domain)),
         ).fetchall()
     found, failed = [], []
-    for host, raw_name, value, path, expiry, is_secure in rows:
+    for row in rows:
+        host, raw_name = _blob(row[0], "host", db), _blob(row[1], "name", db)
         name = raw_name.decode("utf-8", "replace")
         if not picks(_host(host), name):
             continue
-        text = _text(value)
-        if text is None:
+        value, raw_path = _blob(row[2], "value", db), _blob(row[3], "path", db)
+        expiry = _integer(row[4], "expiry", db, null=True)
+        is_secure = _integer(row[5], "isSecure", db, null=False)
+        fields = _texts(raw_name, value, host, raw_path)
+        if fields is None:
             failed.append(name)
             continue
         expires = None if expiry is None else (expiry // 1000 if schema >= 16 else expiry)
-        found.append(_cookie(name, text, host.decode(), path.decode("utf-8", "replace"), bool(is_secure), expires))
+        found.append(_cookie(fields[0], fields[1], fields[2], fields[3], bool(is_secure), expires))
     _refuse(failed, "firefox", domain)
     return found
 

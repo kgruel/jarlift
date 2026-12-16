@@ -11,9 +11,11 @@ Each guarantee names the tests that hold it.
 1. **One domain.** `read` needs a `domain` of two or more labels. A jar holds that domain and its
    subdomains, and nothing else. Rows outside the selection are never decrypted. (`test_jar.py`,
    `test_chromium.py`, `test_safari_and_platforms.py`)
-2. **No partial jar.** When a selected Chromium value does not decrypt, or a selected value is not
-   UTF-8, `read` raises `Undecryptable` with the cookie names. Safari is stricter, as described
-   under "Safari". (`test_chromium.py` J2, `test_safari_and_platforms.py`)
+2. **No partial jar.** When a selected Chromium value does not decrypt, or the value, name, host or
+   path of a selected row is not UTF-8, `read` raises `Undecryptable` with the cookie names. A
+   selected row with NULL or a number where a cookie holds text, or text where it holds a number,
+   raises `StoreUnreadable`. Safari is stricter, as described under "Safari". (`test_chromium.py`
+   J2, `test_corrupt_stores.py`, `test_safari_and_platforms.py`)
 3. **Fresh cookies.** A cookie written after the browser's last WAL checkpoint is read.
    (`test_chromium.py`, `test_firefox.py`, the machines in `test_store_machine.py`)
 4. **Private files.** jarlift creates files only through `_files.py`: 0600 files with `O_CREAT`,
