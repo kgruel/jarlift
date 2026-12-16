@@ -89,7 +89,8 @@ class Cookie:
 class Jar(Mapping[str, str]):
     """One domain's cookies, read-only. `jar[name]` is a value; `cookies()` is every Cookie.
 
-    The order is the store's creation order. `repr` shows the domain and cookie names only.
+    The order is the store's: creation order for Chromium and Firefox, file order for Safari and
+    a Netscape file. `repr` shows the domain and cookie names only.
     """
 
     def __init__(

@@ -38,7 +38,8 @@ with jarlift.netscape_file(jar) as path:     # for a tool that takes a cookie fi
 - `profile` is a profile name (`"Profile 1"`) or a path to a profile directory. None means `Default` for Chromium browsers and the only profile for Firefox. For Safari, it is the path of `Cookies.binarycookies`.
 
 `Jar` is a `Mapping[str, str]` from cookie name to value. `jar[name]` raises `AmbiguousCookie` when the
-name is set on more than one domain or path. `jar.cookies()` returns every `Cookie` in store order.
+name is set on more than one domain or path. `jar.cookies()` returns every `Cookie` in store order: creation
+order for Chromium and Firefox, file order for Safari and `read_file`.
 `Jar(cookies, domain=...)` builds a jar directly, for tests that fake `read`.
 
 `read_file(path, *, domain, names=None)` reads a Netscape cookie file that you exported. It refuses a

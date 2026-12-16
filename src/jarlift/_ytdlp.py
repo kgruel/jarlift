@@ -10,6 +10,7 @@ yt-dlp is handed a logger that discards everything: its debug lines can hold raw
 
 from __future__ import annotations
 
+import http.cookiejar
 import struct
 from dataclasses import dataclass
 
@@ -105,13 +106,28 @@ class SafariRecord:
     expires: int | None
 
 
+class _InFileOrder:
+    """Takes yt-dlp's parsed cookies in file order. A CookieJar would nest them by domain and
+    path. A later record for the same domain, path and name replaces an earlier one in place, as
+    it does in a CookieJar."""
+
+    def __init__(self) -> None:
+        self.cookies: dict[tuple[str, str, str], http.cookiejar.Cookie] = {}
+
+    def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
+        self.cookies[(cookie.domain, cookie.path, cookie.name)] = cookie
+
+
 def parse_safari(data: bytes) -> tuple[list[SafariRecord], int]:
-    """Parse `Cookies.binarycookies`. Return the records and the number yt-dlp skipped because
-    their text was not UTF-8. A file that does not parse raises StoreUnreadable."""
+    """Parse `Cookies.binarycookies`. Return the records in file order and the number yt-dlp
+    skipped because their text was not UTF-8. A file that does not parse raises StoreUnreadable."""
     logger = _Logger()
+    found = _InFileOrder()
     try:
-        jar = cookies.parse_safari_cookies(data, logger=logger)
+        cookies.parse_safari_cookies(data, jar=found, logger=logger)
     except (cookies.ParserError, struct.error, ArithmeticError, ValueError):
         raise StoreUnreadable("Safari's cookie file does not parse") from None
-    records = [SafariRecord(c.domain, c.name, c.value or "", c.path, bool(c.secure), c.expires) for c in jar]
+    records = [
+        SafariRecord(c.domain, c.name, c.value or "", c.path, bool(c.secure), c.expires) for c in found.cookies.values()
+    ]
     return records, logger.warnings

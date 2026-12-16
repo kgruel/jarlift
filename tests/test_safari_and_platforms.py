@@ -42,7 +42,6 @@ def test_safari_reads_the_domain(macos: None, tmp_path: Path) -> None:
     assert (sid.domain, sid.host_only, sid.secure, sid.expires) == (DOMAIN, False, True, 2_000_000_000)
 
 
-@pytest.mark.xfail(strict=True, reason="yt-dlp's CookieJar groups records by domain")
 @given(hosts=st.lists(st.sampled_from(["." + DOMAIN, "www." + DOMAIN, "a.www." + DOMAIN]), max_size=8))
 def test_safari_keeps_the_file_order(macos: None, hosts: list[str]) -> None:
     rows = [Row(host, f"n{index}", "v") for index, host in enumerate(hosts)]
