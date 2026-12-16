@@ -12,8 +12,6 @@ from strategies import DOMAIN, SECRET
 
 from jarlift import FullDiskAccessDenied, PermissionDenied, Undecryptable, Unsupported, read
 
-pytestmark = pytest.mark.xfail(strict=True, reason="read() is a stub until the store commit")
-
 ROWS = [
     Row("." + DOMAIN, "sid", SECRET + "a", secure=True, expires=2_000_000_000),
     Row("www." + DOMAIN, "tok", SECRET + "b", path="/a"),

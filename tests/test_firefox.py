@@ -13,8 +13,6 @@ from strategies import DOMAIN, INSIDE, PATHS, expiries, names, secrets
 
 from jarlift import AmbiguousProfile, NoStore, read
 
-pytestmark = pytest.mark.xfail(strict=True, reason="read() is a stub until the store commit")
-
 OUTSIDE = ["example.org", "notexample.com"]
 SESSION = 2**31  # tests/stores.py writes a session cookie with this expiry
 

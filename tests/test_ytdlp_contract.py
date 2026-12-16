@@ -9,10 +9,11 @@ import tomllib
 from pathlib import Path
 from typing import get_args
 
+import pytest
 import yt_dlp.cookies
 import yt_dlp.version
 from stores import V10_KEY, WRONG_KEY, ChromiumStore, FirefoxStore, Row, aes_cbc
-from test_ratchets import YTDLP_SURFACE
+from test_ratchets import YTDLP_PRIVATE_ATTRIBUTES, YTDLP_SURFACE
 
 import jarlift
 
@@ -39,6 +40,16 @@ def test_every_ytdlp_name_jarlift_reads_exists() -> None:
     for qualified in sorted(YTDLP_SURFACE):
         module, _, name = qualified.rpartition(".")
         assert hasattr(importlib.import_module(module), name), qualified
+
+
+def test_the_decryptors_hold_the_keys_jarlift_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(yt_dlp.cookies, "_get_mac_keyring_password", lambda *args: b"keychain-password")
+    mac = yt_dlp.cookies.MacChromeCookieDecryptor("Chrome", Quiet(), meta_version=24)
+    linux = yt_dlp.cookies.LinuxChromeCookieDecryptor("Chrome", Quiet(), meta_version=24)
+    assert mac._v10_key == hashlib.pbkdf2_hmac("sha1", b"keychain-password", b"saltysalt", 1003, 16)
+    assert {"_v10_key", "_empty_key"} <= set(vars(linux))
+    assert "_v11_key" in vars(yt_dlp.cookies.LinuxChromeCookieDecryptor)
+    assert YTDLP_PRIVATE_ATTRIBUTES == {"_v10_key", "_v11_key", "_empty_key"}
 
 
 def test_the_browser_names_are_ytdlps() -> None:

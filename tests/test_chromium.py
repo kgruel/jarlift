@@ -28,8 +28,6 @@ from jarlift import (
     read,
 )
 
-pytestmark = pytest.mark.xfail(strict=True, reason="read() is a stub until the store commit")
-
 OUTSIDE = ["example.org", "notexample.com", "com.example"]
 GOOD = ["plain", "v10", "v11"]
 BAD = ["wrong-key", "v99", "truncated"]
@@ -218,7 +216,7 @@ def test_the_cookie_database_may_sit_in_the_profile_directory(sandbox: Path) -> 
     finally:
         store.close()
     assert dict(jar) == {"sid": "1"}
-    assert jar.store == store.db
+    assert jar.store == store.db.resolve()
     assert jar.browser == "chrome"
 
 

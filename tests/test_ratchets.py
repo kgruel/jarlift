@@ -13,7 +13,7 @@ SRC = Path(__file__).parent.parent / "src" / "jarlift"
 MODULES = {p.name: ast.parse(p.read_text(), str(p)) for p in sorted(SRC.glob("*.py"))}
 
 # Third-party imports, by module. yt-dlp is read through one module only.
-THIRD_PARTY: dict[str, set[str]] = {}
+THIRD_PARTY: dict[str, set[str]] = {"_ytdlp.py": {"yt_dlp"}}
 
 # Never imported anywhere in src: no network, no process, no browser driving, no logging, no
 # serialisation of a jar, and no other cookie reader.
@@ -43,7 +43,20 @@ NEVER = {
 }
 
 # The names jarlift reads from yt-dlp. tests/test_ytdlp_contract.py checks each against the pin.
-YTDLP_SURFACE: set[str] = set()
+YTDLP_SURFACE = {
+    "yt_dlp.aes.aes_cbc_decrypt_bytes",
+    "yt_dlp.cookies.CHROMIUM_BASED_BROWSERS",
+    "yt_dlp.cookies.LinuxChromeCookieDecryptor",
+    "yt_dlp.cookies.MacChromeCookieDecryptor",
+    "yt_dlp.cookies.ParserError",
+    "yt_dlp.cookies.SUPPORTED_BROWSERS",
+    "yt_dlp.cookies._firefox_browser_dirs",
+    "yt_dlp.cookies._get_chromium_based_browser_settings",
+    "yt_dlp.cookies.get_cookie_decryptor",
+    "yt_dlp.cookies.parse_safari_cookies",
+}
+# Private attributes read from yt-dlp objects (the decryptors' derived keys).
+YTDLP_PRIVATE_ATTRIBUTES = {"_empty_key", "_v10_key", "_v11_key"}
 
 # Functions that open, create or remove files or directories, and the calls they use to do it.
 WRITERS: dict[tuple[str, str], set[str]] = {
@@ -51,6 +64,8 @@ WRITERS: dict[tuple[str, str], set[str]] = {
     ("_files.py", "open_owned"): {"open"},
     ("_files.py", "private_dir"): {"mkdtemp", "chmod"},
     ("_files.py", "remove_dir"): {"rmtree"},
+    ("_store.py", "_take"): {"unlink"},
+    ("_store.py", "copy_file"): {"write"},
 }
 WRITE_CALLS = {
     "NamedTemporaryFile",
@@ -133,8 +148,21 @@ def _ytdlp_names() -> set[str]:
     return found - modules
 
 
+def _ytdlp_private_attributes() -> set[str]:
+    module = MODULES["_ytdlp.py"]
+    return {
+        node.attr
+        for node in ast.walk(module)
+        if isinstance(node, ast.Attribute)
+        and node.attr.startswith("_")
+        and not node.attr.startswith("__")
+        and not (isinstance(node.value, ast.Name) and node.value.id in {"self", "cookies", "aes"})
+    }
+
+
 def test_ytdlp_surface_is_pinned() -> None:
     assert _ytdlp_names() == YTDLP_SURFACE
+    assert _ytdlp_private_attributes() == YTDLP_PRIVATE_ATTRIBUTES
 
 
 def _calls(fn: ast.AST) -> set[str]:

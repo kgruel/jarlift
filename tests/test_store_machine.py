@@ -11,7 +11,6 @@ import shutil
 import tempfile
 from pathlib import Path
 
-import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
@@ -19,8 +18,6 @@ from stores import ChromiumStore, FirefoxStore, Row
 from strategies import DOMAIN, PATHS, SECRET
 
 from jarlift import read
-
-pytestmark = pytest.mark.xfail(strict=True, reason="read() is a stub until the store commit")
 
 HOSTS = ["example.com", ".example.com", "www.example.com", ".api.example.com", ".example.org", "notexample.com"]
 NAMES = ["sid", "token", "csrf"]
