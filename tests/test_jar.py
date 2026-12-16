@@ -136,7 +136,18 @@ def test_a_jar_holds_only_its_domain() -> None:
 
 
 @pytest.mark.parametrize("field", ["name", "value", "path"])
-@pytest.mark.parametrize("bad", ["\t", "\n", "\r", "\x00"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "\t",
+        "\n",
+        "\r",
+        "\x00",
+        # A lone surrogate cannot be written as UTF-8: netscape_file would raise UnicodeEncodeError,
+        # whose args hold the whole file text, values included.
+        pytest.param("\ud800", marks=pytest.mark.xfail(strict=True, reason="Cookie accepts a lone surrogate")),
+    ],
+)
 def test_a_cookie_cannot_hold_a_line_break(field: str, bad: str) -> None:
     fields = {"name": "n", "value": SECRET + "v", "path": "/"}
     fields[field] += bad
