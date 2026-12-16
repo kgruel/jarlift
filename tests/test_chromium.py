@@ -269,7 +269,6 @@ def test_a_symlinked_directory_inside_the_profile_is_refused(tmp_path: Path) -> 
         store.close()
 
 
-@pytest.mark.xfail(strict=True, reason="opening a FIFO blocks until a writer comes")
 @pytest.mark.parametrize("which", ["Cookies", "Cookies-wal"])
 def test_a_fifo_in_place_of_the_store_is_refused_without_blocking(tmp_path: Path, no_hang: None, which: str) -> None:
     network = tmp_path / "Default" / "Network"

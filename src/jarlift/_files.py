@@ -14,7 +14,8 @@ from pathlib import Path
 
 from ._errors import NoStore, PermissionDenied, UnsafePath
 
-_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+# O_NONBLOCK: opening a FIFO with no writer would otherwise block before fstat can refuse it.
+_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
 
@@ -62,6 +63,7 @@ def open_owned(path: Path) -> tuple[int, os.stat_result]:
     if info.st_uid != os.getuid():
         os.close(fd)
         raise UnsafePath(f"{path} belongs to another user")
+    os.set_blocking(fd, True)
     return fd, info
 
 
