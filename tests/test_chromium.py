@@ -356,19 +356,34 @@ def test_a_file_that_is_not_a_cookie_database_is_unreadable(tmp_path: Path) -> N
         read("chromium", domain=DOMAIN, profile=tmp_path / "Default")
 
 
-def test_a_store_that_keeps_changing_is_busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("busy", [0, 1, 2, 3])
+def test_a_store_that_changes_during_a_copy_is_copied_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, busy: int
+) -> None:
+    """The browser writes while each of the first `busy` copies is taken. Up to three copies are
+    taken (README), so a read sees the last write after one or two busy copies, and three are busy."""
     _store = importlib.import_module("jarlift._store")
-    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1")])
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "0")])
     copy = _store.copy_file
+    attempts = 0
 
     def copy_while_the_browser_writes(source: Path, target: Path) -> None:
+        nonlocal attempts
         copy(source, target)
-        store.put(Row(DOMAIN, "sid", str(os.urandom(4).hex())))
+        if source == store.db:
+            attempts += 1
+            if attempts <= busy:
+                store.put(Row(DOMAIN, "sid", str(attempts)))
 
     monkeypatch.setattr(_store, "copy_file", copy_while_the_browser_writes)
     try:
-        with pytest.raises(StoreBusy):
-            read("chromium", domain=DOMAIN, profile=store.profile)
+        if busy < 3:
+            assert read("chromium", domain=DOMAIN, profile=store.profile)["sid"] == str(busy)
+            assert attempts == busy + 1
+        else:
+            with pytest.raises(StoreBusy):
+                read("chromium", domain=DOMAIN, profile=store.profile)
+            assert attempts == 3
     finally:
         store.close()
 
