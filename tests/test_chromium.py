@@ -370,7 +370,6 @@ def test_a_fifo_in_place_of_the_store_is_refused_without_blocking(tmp_path: Path
         read("chromium", domain=DOMAIN, profile=tmp_path / "Default")
 
 
-@pytest.mark.xfail(strict=True, reason="_exists lets OSError(ELOOP) out")
 def test_a_symlink_loop_inside_the_profile_is_refused(tmp_path: Path) -> None:
     profile = tmp_path / "Default"
     profile.mkdir()

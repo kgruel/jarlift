@@ -7,6 +7,7 @@ Safari: yt-dlp parses the binary file, and the domain is selected here.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import sqlite3
@@ -69,6 +70,10 @@ def _exists(path: Path) -> bool:
         return False
     except PermissionError:
         raise PermissionDenied(f"the operating system refused to look at {path}") from None
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise UnsafePath(f"{path} leads through a symlink loop") from None
+        raise
     return True
 
 
