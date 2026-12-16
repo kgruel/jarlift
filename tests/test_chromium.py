@@ -1,0 +1,338 @@
+"""Chromium stores, Linux v10 and v11 scheme, built by tests/stores.py."""
+
+from __future__ import annotations
+
+import importlib
+import os
+import shutil
+import sqlite3
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from stores import V11_PASSWORD, ChromiumStore, Row
+from strategies import DOMAIN, INSIDE, PATHS, SECRET, expiries, names, secrets
+
+import jarlift
+from jarlift import (
+    KeyringDenied,
+    NoStore,
+    PermissionDenied,
+    StoreBusy,
+    StoreUnreadable,
+    Undecryptable,
+    UnsafePath,
+    read,
+)
+
+pytestmark = pytest.mark.xfail(strict=True, reason="read() is a stub until the store commit")
+
+OUTSIDE = ["example.org", "notexample.com", "com.example"]
+GOOD = ["plain", "v10", "v11"]
+BAD = ["wrong-key", "v99", "truncated"]
+
+
+def rows(schemes: list[str], hosts: list[str]) -> st.SearchStrategy[Row]:
+    return st.builds(
+        Row,
+        host_key=st.sampled_from(hosts).flatmap(lambda h: st.sampled_from([h, "." + h])),
+        name=names,
+        value=secrets,
+        path=st.sampled_from(PATHS),
+        expires=expiries,
+        secure=st.booleans(),
+        scheme=st.sampled_from(schemes),
+    )
+
+
+def _key(row: Row) -> tuple[str, str, str]:
+    return (row.host_key, row.name, row.path)
+
+
+def _expected(row: Row) -> tuple[object, ...]:
+    return (
+        row.name,
+        row.value,
+        row.host_key.removeprefix("."),
+        not row.host_key.startswith("."),
+        row.path,
+        row.secure,
+        row.expires,
+    )
+
+
+def _got(jar: jarlift.Jar) -> list[tuple[object, ...]]:
+    return [(c.name, c.value, c.domain, c.host_only, c.path, c.secure, c.expires) for c in jar.cookies()]
+
+
+def _in_domain(row: Row) -> bool:
+    host = row.host_key.removeprefix(".")
+    return host == DOMAIN or host.endswith("." + DOMAIN)
+
+
+@given(
+    before=st.lists(rows(GOOD, INSIDE + OUTSIDE), max_size=8, unique_by=_key),
+    after=st.lists(rows(GOOD, INSIDE + OUTSIDE), max_size=8, unique_by=_key),
+    meta_version=st.sampled_from([23, 24]),
+)
+def test_reads_the_domain_from_the_database_and_its_wal(
+    keyring: Callable[[object], None], before: list[Row], after: list[Row], meta_version: int
+) -> None:
+    """Rows written after the last checkpoint live only in Cookies-wal; they are read too."""
+    keyring(V11_PASSWORD)
+    with tempfile.TemporaryDirectory() as scratch:
+        store = ChromiumStore(Path(scratch) / "Default", meta_version=meta_version).put_all(before)
+        store.checkpoint()
+        store.put_all(after)
+        final = {_key(r): r for r in [*before, *after]}
+        expected = [_expected(r) for r in final.values() if _in_domain(r)]
+        try:
+            jar = read("chromium", domain=DOMAIN, profile=store.profile)
+        finally:
+            store.close()
+    assert sorted(_got(jar), key=repr) == sorted(expected, key=repr)
+    assert all(SECRET not in text for text in (repr(jar), *map(repr, jar.cookies())))
+
+
+def test_a_cookie_refreshed_after_the_last_checkpoint_is_seen(tmp_path: Path) -> None:
+    store = ChromiumStore(tmp_path / "Default").put_all([Row("." + DOMAIN, "sid", SECRET + "old")])
+    store.checkpoint()
+    store.put(Row("." + DOMAIN, "sid", SECRET + "fresh"))
+    main_only = tmp_path / "main-only"
+    shutil.copy(store.db, main_only)
+    stale = sqlite3.connect(main_only).execute("SELECT count(*) FROM cookies WHERE value = ''").fetchone()
+    assert stale == (1,)  # the main file alone still holds the old row
+    try:
+        assert read("chromium", domain=DOMAIN, profile=store.profile)["sid"] == SECRET + "fresh"
+    finally:
+        store.close()
+
+
+@given(
+    good=st.lists(rows(["plain", "v10"], INSIDE), max_size=5, unique_by=_key),
+    bad=rows(BAD, INSIDE),
+    meta_version=st.sampled_from([23, 24]),
+)
+def test_an_undecryptable_selected_cookie_refuses_the_jar(good: list[Row], bad: Row, meta_version: int) -> None:
+    """J2. One selected row that does not decrypt raises Undecryptable naming it; no jar is returned."""
+    good = [r for r in good if _key(r) != _key(bad)]
+    with tempfile.TemporaryDirectory() as scratch:
+        store = ChromiumStore(Path(scratch) / "Default", meta_version=meta_version).put_all([*good, bad])
+        try:
+            with pytest.raises(Undecryptable) as raised:
+                read("chromium", domain=DOMAIN, profile=store.profile)
+        finally:
+            store.close()
+    assert raised.value.names == (bad.name,)
+    assert bad.name in str(raised.value)
+    assert SECRET not in str(raised.value)
+
+
+@given(good=st.lists(rows(["plain", "v10"], INSIDE), max_size=5, unique_by=_key), bad=rows(BAD, OUTSIDE))
+def test_an_undecryptable_cookie_on_another_domain_is_ignored(good: list[Row], bad: Row) -> None:
+    """J2. A bad row on another domain is never decrypted."""
+    with tempfile.TemporaryDirectory() as scratch:
+        store = ChromiumStore(Path(scratch) / "Default").put_all([*good, bad])
+        try:
+            jar = read("chromium", domain=DOMAIN, profile=store.profile)
+        finally:
+            store.close()
+    assert sorted(_got(jar), key=repr) == sorted(map(_expected, good), key=repr)
+
+
+@given(good=st.lists(rows(["plain", "v10"], INSIDE), min_size=1, max_size=5, unique_by=_key), bad=rows(BAD, INSIDE))
+def test_an_undecryptable_cookie_not_asked_for_is_ignored(good: list[Row], bad: Row) -> None:
+    """J2. A bad row on the domain whose name is not in `names` is never decrypted."""
+    bad = Row(bad.host_key, "unasked~", bad.value, bad.path, bad.expires, bad.secure, bad.scheme)
+    with tempfile.TemporaryDirectory() as scratch:
+        store = ChromiumStore(Path(scratch) / "Default").put_all([*good, bad])
+        try:
+            jar = read("chromium", domain=DOMAIN, names={r.name for r in good}, profile=store.profile)
+        finally:
+            store.close()
+    assert sorted(_got(jar), key=repr) == sorted(map(_expected, good), key=repr)
+
+
+def test_v11_without_a_keyring_key_is_keyring_denied(tmp_path: Path, keyring: Callable[[object], None]) -> None:
+    keyring(None)
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", SECRET + "x", scheme="v11")])
+    try:
+        with pytest.raises(KeyringDenied):
+            read("chromium", domain=DOMAIN, profile=store.profile)
+        keyring(RuntimeError(SECRET + "from the keyring"))
+        with pytest.raises(KeyringDenied) as raised:
+            read("chromium", domain=DOMAIN, profile=store.profile)
+    finally:
+        store.close()
+    assert "RuntimeError" in str(raised.value)
+    assert SECRET not in str(raised.value)
+    assert raised.value.__cause__ is None and raised.value.__suppress_context__
+
+
+def test_v10_cookies_never_ask_the_keyring(tmp_path: Path) -> None:
+    """The sandbox fails any keyring call; a v10 and plaintext store must not make one."""
+    store = ChromiumStore(tmp_path / "Default").put_all(
+        [Row(DOMAIN, "a", "1"), Row(DOMAIN, "b", "2", scheme="plain"), Row("other.org", "c", "3", scheme="v11")]
+    )
+    try:
+        assert dict(read("chromium", domain=DOMAIN, profile=store.profile)) == {"a": "1", "b": "2"}
+    finally:
+        store.close()
+
+
+def test_a_control_character_in_a_value_is_refused_without_the_value(tmp_path: Path) -> None:
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", SECRET + "a\nb", scheme="plain")])
+    try:
+        with pytest.raises(StoreUnreadable) as raised:
+            read("chromium", domain=DOMAIN, profile=store.profile)
+    finally:
+        store.close()
+    assert "sid" in str(raised.value)
+    assert SECRET not in str(raised.value)
+
+
+def _browser_dir(home: Path, browser: str = "chromium") -> Path:
+    return home / ".config" / browser
+
+
+def test_no_profile_means_the_default_profile(sandbox: Path) -> None:
+    default = ChromiumStore(_browser_dir(sandbox) / "Default").put_all([Row(DOMAIN, "who", "default")])
+    other = ChromiumStore(_browser_dir(sandbox) / "Profile 1").put_all([Row(DOMAIN, "who", "other")])
+    try:
+        assert read("chromium", domain=DOMAIN)["who"] == "default"
+        assert read("chromium", domain=DOMAIN, profile="Profile 1")["who"] == "other"
+        assert read("chromium", domain=DOMAIN, profile=other.profile)["who"] == "other"
+    finally:
+        default.close()
+        other.close()
+
+
+def test_the_cookie_database_may_sit_in_the_profile_directory(sandbox: Path) -> None:
+    store = ChromiumStore(_browser_dir(sandbox, "google-chrome") / "Default", network=False)
+    store.put(Row(DOMAIN, "sid", "1"))
+    try:
+        jar = read("chrome", domain=DOMAIN)
+    finally:
+        store.close()
+    assert dict(jar) == {"sid": "1"}
+    assert jar.store == store.db
+    assert jar.browser == "chrome"
+
+
+def test_opera_has_no_profiles(sandbox: Path) -> None:
+    store = ChromiumStore(_browser_dir(sandbox, "opera"), network=False).put_all([Row(DOMAIN, "sid", "1")])
+    try:
+        assert dict(read("opera", domain=DOMAIN)) == {"sid": "1"}
+        with pytest.raises(ValueError):
+            read("opera", domain=DOMAIN, profile="Default")
+    finally:
+        store.close()
+
+
+def test_a_missing_profile_or_database_is_no_store(sandbox: Path, tmp_path: Path) -> None:
+    with pytest.raises(NoStore):
+        read("chromium", domain=DOMAIN)
+    (_browser_dir(sandbox) / "Default").mkdir(parents=True)
+    with pytest.raises(NoStore):
+        read("chromium", domain=DOMAIN)
+    with pytest.raises(NoStore):
+        read("chromium", domain=DOMAIN, profile=tmp_path / "absent")
+
+
+@pytest.mark.parametrize("name", ["..", ".", ""])
+def test_a_profile_name_cannot_leave_the_browser_directory(name: str) -> None:
+    with pytest.raises(ValueError):
+        read("chromium", domain=DOMAIN, profile=name)
+
+
+def test_a_symlinked_database_is_refused(tmp_path: Path) -> None:
+    store = ChromiumStore(tmp_path / "elsewhere").put_all([Row(DOMAIN, "sid", "1")])
+    profile = tmp_path / "Default" / "Network"
+    profile.mkdir(parents=True)
+    (profile / "Cookies").symlink_to(store.db)
+    try:
+        with pytest.raises(UnsafePath):
+            read("chromium", domain=DOMAIN, profile=tmp_path / "Default")
+    finally:
+        store.close()
+
+
+def test_a_symlinked_directory_inside_the_profile_is_refused(tmp_path: Path) -> None:
+    store = ChromiumStore(tmp_path / "elsewhere").put_all([Row(DOMAIN, "sid", "1")])
+    (tmp_path / "Default").mkdir()
+    (tmp_path / "Default" / "Network").symlink_to(tmp_path / "elsewhere" / "Network")
+    try:
+        with pytest.raises(UnsafePath):
+            read("chromium", domain=DOMAIN, profile=tmp_path / "Default")
+    finally:
+        store.close()
+
+
+def test_a_store_owned_by_another_user_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1")])
+    uid = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: uid + 1)
+    try:
+        with pytest.raises(UnsafePath):
+            read("chromium", domain=DOMAIN, profile=store.profile)
+    finally:
+        store.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+def test_an_unreadable_store_is_permission_denied(tmp_path: Path) -> None:
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1")])
+    store.db.chmod(0)
+    try:
+        with pytest.raises(PermissionDenied):
+            read("chromium", domain=DOMAIN, profile=store.profile)
+    finally:
+        store.db.chmod(0o600)
+        store.close()
+
+
+def test_a_file_that_is_not_a_cookie_database_is_unreadable(tmp_path: Path) -> None:
+    (tmp_path / "Default" / "Network").mkdir(parents=True)
+    (tmp_path / "Default" / "Network" / "Cookies").write_bytes(b"not sqlite " * 100)
+    with pytest.raises(StoreUnreadable):
+        read("chromium", domain=DOMAIN, profile=tmp_path / "Default")
+    (tmp_path / "Default" / "Network" / "Cookies").unlink()
+    sqlite3.connect(tmp_path / "Default" / "Network" / "Cookies").execute("CREATE TABLE cookies(x)").connection.close()
+    with pytest.raises(StoreUnreadable):
+        read("chromium", domain=DOMAIN, profile=tmp_path / "Default")
+
+
+def test_a_store_that_keeps_changing_is_busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _store = importlib.import_module("jarlift._store")
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1")])
+    copy = _store.copy_file
+
+    def copy_while_the_browser_writes(source: Path, target: Path) -> None:
+        copy(source, target)
+        store.put(Row(DOMAIN, "sid", str(os.urandom(4).hex())))
+
+    monkeypatch.setattr(_store, "copy_file", copy_while_the_browser_writes)
+    try:
+        with pytest.raises(StoreBusy):
+            read("chromium", domain=DOMAIN, profile=store.profile)
+    finally:
+        store.close()
+
+
+def test_the_snapshot_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    scratch = tmp_path / "tmp"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    store = ChromiumStore(tmp_path / "Default").put_all(
+        [Row(DOMAIN, "sid", "1"), Row(DOMAIN, "bad", "x", scheme="v99")]
+    )
+    try:
+        with pytest.raises(Undecryptable):
+            read("chromium", domain=DOMAIN, profile=store.profile)
+        read("chromium", domain=DOMAIN, names=["sid"], profile=store.profile)
+    finally:
+        store.close()
+    assert list(scratch.iterdir()) == []
