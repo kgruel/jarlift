@@ -61,6 +61,26 @@ def test_header_is_the_rfc6265_match(items: list[Cookie], scheme: str, host: str
     assert _jar(items).header(f"{scheme}://{host.upper()}{path}?q=1", now=NOW) == "; ".join(map(_pair, sent))
 
 
+@pytest.mark.xfail(strict=True, reason="in_domain suffix-matches an IP address")
+@given(address=st.ip_addresses(v=4), mapped=st.booleans(), labels=st.sampled_from([2, 3]))
+def test_an_ip_address_domain_matches_only_itself(address: object, mapped: bool, labels: int) -> None:
+    """RFC 6265 section 5.1.3: a host that is an IP address domain-matches only the same string.
+    A cookie for "0.0.1" is not sent to 127.0.0.1, nor to ::ffff:127.0.0.1."""
+    v4 = str(address)
+    host, netloc = (f"::ffff:{v4}", f"[::ffff:{v4}]") if mapped else (v4, v4)
+    suffix = ".".join(v4.split(".")[-labels:])
+    wide = Cookie("sid", SECRET, suffix, host_only=False, path="/", secure=False, expires=None)
+    assert _jar_for(suffix, [wide]).header(f"https://{netloc}/", now=NOW) == ""
+    exact = Cookie("sid", SECRET, v4, host_only=False, path="/", secure=False, expires=None)
+    with pytest.raises(ValueError):
+        _jar_for(suffix, [exact])
+    assert _jar_for(v4, [exact]).header(f"https://{v4}/", now=NOW) == f"sid={SECRET}"
+
+
+def _jar_for(domain: str, items: list[Cookie]) -> Jar:
+    return Jar(items, domain=domain, browser="test", store=None)
+
+
 def test_header_examples() -> None:
     host_only = Cookie("h", "1", "example.com", host_only=True, path="/", secure=False, expires=None)
     domain = Cookie("d", "2", "example.com", host_only=False, path="/", secure=False, expires=None)
