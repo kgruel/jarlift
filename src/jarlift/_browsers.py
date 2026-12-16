@@ -77,7 +77,7 @@ def _is_dir(path: Path) -> bool:
 
 
 def _is_path(profile: str | PathLike[str]) -> bool:
-    return isinstance(profile, PathLike) or os.sep in profile or (os.altsep or os.sep) in profile
+    return isinstance(profile, PathLike) or os.sep in profile
 
 
 def _name(profile: str) -> str:
