@@ -145,7 +145,7 @@ def test_a_jar_holds_only_its_domain() -> None:
         "\x00",
         # A lone surrogate cannot be written as UTF-8: netscape_file would raise UnicodeEncodeError,
         # whose args hold the whole file text, values included.
-        pytest.param("\ud800", marks=pytest.mark.xfail(strict=True, reason="Cookie accepts a lone surrogate")),
+        "\ud800",
     ],
 )
 def test_a_cookie_cannot_hold_a_line_break(field: str, bad: str) -> None:

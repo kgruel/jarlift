@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from ._errors import AmbiguousCookie
 
 _LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?")
-_BREAKS = re.compile(r"[\t\r\n\x00]")
+_BREAKS = re.compile(r"[\t\r\n\x00\ud800-\udfff]")  # and lone surrogates, which UTF-8 cannot encode
 
 
 def normalise_domain(domain: str) -> str:
@@ -64,9 +64,9 @@ class Cookie:
     def __post_init__(self) -> None:
         for label, text in (("name", self.name), ("path", self.path), ("domain", self.domain)):
             if _BREAKS.search(text):
-                raise ValueError(f"cookie {self.name!r}: {label} holds a tab, line break or NUL")
+                raise ValueError(f"cookie {self.name!r}: {label} holds a tab, line break, NUL or lone surrogate")
         if _BREAKS.search(self.value):
-            raise ValueError(f"cookie {self.name!r}: value holds a tab, line break or NUL")
+            raise ValueError(f"cookie {self.name!r}: value holds a tab, line break, NUL or lone surrogate")
         if self.domain != self.domain.lower() or self.domain.startswith(".") or not self.domain:
             raise ValueError(f"cookie {self.name!r}: domain {self.domain!r} must be lower case with no leading dot")
 
