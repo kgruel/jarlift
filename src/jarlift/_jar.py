@@ -144,6 +144,18 @@ class Jar(Mapping[str, str]):
     def __len__(self) -> int:
         return len(self._by_name)
 
+    def __eq__(self, other: object) -> bool:
+        """Two jars are equal when they hold the same cookies, in the same order, for the same
+        domain, as two OrderedDicts compare. Against another mapping a jar compares by name and
+        value; an ambiguous jar has no single value for a name, so it equals no other mapping."""
+        if isinstance(other, Jar):
+            return self.domain == other.domain and self._cookies == other._cookies
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        if any(len(found) > 1 for found in self._by_name.values()):
+            return False
+        return {name: found[0].value for name, found in self._by_name.items()} == dict(other.items())
+
     def __repr__(self) -> str:
         return f"Jar(domain={self.domain!r}, browser={self.browser!r}, names={list(self._by_name)!r})"
 

@@ -123,7 +123,6 @@ def test_mapping_is_by_name_and_refuses_ambiguity(items: list[Cookie]) -> None:
         jar["\x00absent"]
 
 
-@pytest.mark.xfail(strict=True, reason="Mapping.__eq__ reads jar[name], which raises AmbiguousCookie")
 @given(first=few_names, second=few_names, same=st.booleans())
 def test_equality_never_raises(first: list[Cookie], second: list[Cookie], same: bool) -> None:
     """Two jars are equal when they hold the same cookies in the same order for the same domain,
