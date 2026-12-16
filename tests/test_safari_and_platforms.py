@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from stores import Row, binarycookies
 from strategies import DOMAIN, SECRET
 
@@ -37,6 +40,16 @@ def test_safari_reads_the_domain(macos: None, tmp_path: Path) -> None:
     assert dict(jar) == {"sid": SECRET + "a", "tok": SECRET + "b"}
     sid = jar.cookies()[0]
     assert (sid.domain, sid.host_only, sid.secure, sid.expires) == (DOMAIN, False, True, 2_000_000_000)
+
+
+@pytest.mark.xfail(strict=True, reason="yt-dlp's CookieJar groups records by domain")
+@given(hosts=st.lists(st.sampled_from(["." + DOMAIN, "www." + DOMAIN, "a.www." + DOMAIN]), max_size=8))
+def test_safari_keeps_the_file_order(macos: None, hosts: list[str]) -> None:
+    rows = [Row(host, f"n{index}", "v") for index, host in enumerate(hosts)]
+    with tempfile.TemporaryDirectory() as scratch:
+        path = _write(Path(scratch) / "Cookies.binarycookies", binarycookies(rows))
+        jar = read("safari", domain=DOMAIN, profile=path)
+    assert [c.name for c in jar.cookies()] == [r.name for r in rows]
 
 
 def test_safari_finds_its_default_store(macos: None, sandbox: Path) -> None:
