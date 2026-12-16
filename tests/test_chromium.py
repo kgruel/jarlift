@@ -320,7 +320,6 @@ def test_a_store_that_keeps_changing_is_busy(tmp_path: Path, monkeypatch: pytest
         store.close()
 
 
-@pytest.mark.xfail(strict=True, reason="copy_file drops the tail of a short os.write")
 @given(limit=st.integers(min_value=1, max_value=8192))
 def test_a_short_write_still_copies_the_whole_store(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
     """POSIX lets os.write write fewer bytes than it was given; the snapshot must still be whole."""

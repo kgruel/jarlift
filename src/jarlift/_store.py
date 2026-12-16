@@ -31,7 +31,9 @@ def copy_file(source: Path, target: Path) -> None:
         out = create_private(target)
         try:
             while chunk := os.read(fd, _CHUNK):
-                os.write(out, chunk)
+                rest = memoryview(chunk)
+                while rest:  # os.write may write less than it was given
+                    rest = rest[os.write(out, rest) :]
         finally:
             os.close(out)
     finally:
