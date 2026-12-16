@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -29,6 +29,22 @@ def normalise_domain(domain: str) -> str:
 def in_domain(host: str, domain: str) -> bool:
     """True when `host` is `domain` or one of its subdomains. Both are normalised."""
     return host == domain or host.endswith("." + domain)
+
+
+def select(domain: str, names: Iterable[str] | None) -> tuple[str, Callable[[str, str], bool]]:
+    """Normalise `domain` and `names`, and return a test of `(host, name)` for the cookies they pick:
+    the domain and its subdomains, and only the given names when `names` is not None."""
+    jar_domain = normalise_domain(domain)
+    if isinstance(names, str):
+        raise TypeError("names must be a collection of cookie names, not one string")
+    wanted = None if names is None else frozenset(names)
+    if wanted is not None and not wanted:
+        raise ValueError("names is empty; pass None to read every cookie of the domain")
+
+    def picks(host: str, name: str) -> bool:
+        return in_domain(host, jar_domain) and (wanted is None or name in wanted)
+
+    return jar_domain, picks
 
 
 @dataclass(frozen=True)

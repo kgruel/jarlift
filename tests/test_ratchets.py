@@ -45,8 +45,13 @@ NEVER = {
 # The names jarlift reads from yt-dlp. tests/test_ytdlp_contract.py checks each against the pin.
 YTDLP_SURFACE: set[str] = set()
 
-# Functions that create files or directories, and the calls they use to do it.
-WRITERS: dict[tuple[str, str], set[str]] = {}
+# Functions that open, create or remove files or directories, and the calls they use to do it.
+WRITERS: dict[tuple[str, str], set[str]] = {
+    ("_files.py", "create_private"): {"open", "fchmod"},
+    ("_files.py", "open_owned"): {"open"},
+    ("_files.py", "private_dir"): {"mkdtemp", "chmod"},
+    ("_files.py", "remove_dir"): {"rmtree"},
+}
 WRITE_CALLS = {
     "NamedTemporaryFile",
     "TemporaryDirectory",

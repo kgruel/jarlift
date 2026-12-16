@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterable
-from contextlib import contextmanager
+from collections.abc import Iterable
 from os import PathLike
-from pathlib import Path
 from typing import Literal
 
 from ._errors import (
@@ -23,6 +21,7 @@ from ._errors import (
     Unsupported,
 )
 from ._jar import Cookie, Jar
+from ._netscape import netscape_file, read_file
 
 Browser = Literal["brave", "chrome", "chromium", "edge", "opera", "vivaldi", "whale", "firefox", "safari"]
 
@@ -35,16 +34,6 @@ def read(
     profile: str | PathLike[str] | None = None,
 ) -> Jar:
     raise NotImplementedError
-
-
-def read_file(path: str | PathLike[str], *, domain: str, names: Iterable[str] | None = None) -> Jar:
-    raise NotImplementedError
-
-
-@contextmanager
-def netscape_file(jar: Jar) -> Generator[Path]:
-    raise NotImplementedError
-    yield Path()
 
 
 __all__ = [

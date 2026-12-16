@@ -17,8 +17,6 @@ from yt_dlp.cookies import YoutubeDLCookieJar
 
 from jarlift import Cookie, Jar, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
 
-pytestmark = pytest.mark.xfail(strict=True, reason="netscape_file and read_file are stubs until the next commit")
-
 unique_cookies = st.lists(cookies(), max_size=10, unique_by=lambda c: (c.name, c.domain, c.host_only, c.path))
 
 
@@ -59,8 +57,10 @@ def test_the_file_is_private_and_gone_afterwards(items: list[Cookie], mask: int,
 
 
 def _fields(c: http.cookiejar.Cookie) -> tuple[object, ...]:
+    # A session cookie is written with expiry 0, as curl writes it. http.cookiejar keeps the 0
+    # (bpo-17164); yt-dlp turns it into None.
     domain = c.domain.removeprefix(".")
-    return (c.name, c.value, domain, not c.domain_initial_dot, c.path, c.secure, c.expires)
+    return (c.name, c.value, domain, not c.domain_initial_dot, c.path, c.secure, c.expires or None)
 
 
 def _ours(c: Cookie) -> tuple[object, ...]:
