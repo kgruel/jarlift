@@ -21,7 +21,9 @@ def _line(cookie: Cookie) -> str:
     domain = cookie.domain if cookie.host_only else "." + cookie.domain
     flag = "FALSE" if cookie.host_only else "TRUE"
     secure = "TRUE" if cookie.secure else "FALSE"
-    expires = str(cookie.expires or 0)
+    # 0 marks a session cookie, as curl writes one. A cookie that expired at the Unix epoch is
+    # written as expiring a second later, so every reader still sees it as expired.
+    expires = "0" if cookie.expires is None else str(cookie.expires or 1)
     return "\t".join((domain, flag, cookie.path, secure, expires, cookie.name, cookie.value)) + "\n"
 
 

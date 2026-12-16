@@ -122,7 +122,6 @@ def test_read_file_reads_back_any_name_and_value(items: list[Cookie]) -> None:
     assert list(map(_ours, jar.cookies())) == list(map(_ours, items))
 
 
-@pytest.mark.xfail(strict=True, reason="an expiry of 0 is written as 0, the format's session marker")
 @given(
     items=st.lists(
         cookies(expiries=st.one_of(st.none(), st.sampled_from([-1, 0, 1]), st.integers(-(2**40), 2**40))),
