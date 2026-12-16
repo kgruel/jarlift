@@ -9,8 +9,6 @@ from strategies import DOMAIN, PATHS, REQUEST_HOSTS, SECRET, cookies, names, sec
 
 from jarlift import AmbiguousCookie, Cookie, Jar
 
-pytestmark = pytest.mark.xfail(strict=True, reason="Jar is a stub until the next commit")
-
 NOW = 2_000_000_000
 
 

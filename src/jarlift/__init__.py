@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Generator, Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from typing import Literal
@@ -23,41 +22,9 @@ from ._errors import (
     UnsafePath,
     Unsupported,
 )
+from ._jar import Cookie, Jar
 
 Browser = Literal["brave", "chrome", "chromium", "edge", "opera", "vivaldi", "whale", "firefox", "safari"]
-
-
-@dataclass(frozen=True)
-class Cookie:
-    name: str
-    value: str = field(repr=False)
-    domain: str
-    host_only: bool
-    path: str
-    secure: bool
-    expires: int | None
-
-
-class Jar(Mapping[str, str]):
-    domain: str
-
-    def __init__(self, cookies: Iterable[Cookie], *, domain: str, browser: str, store: Path | None) -> None:
-        raise NotImplementedError
-
-    def __getitem__(self, name: str) -> str:
-        raise NotImplementedError
-
-    def __iter__(self) -> Iterator[str]:
-        raise NotImplementedError
-
-    def __len__(self) -> int:
-        raise NotImplementedError
-
-    def cookies(self) -> tuple[Cookie, ...]:
-        raise NotImplementedError
-
-    def header(self, url: str, *, now: float | None = None) -> str:
-        raise NotImplementedError
 
 
 def read(
