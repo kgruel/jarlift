@@ -39,6 +39,8 @@ class Cookie:
 
 
 class Jar(Mapping[str, str]):
+    domain: str
+
     def __init__(self, cookies: Iterable[Cookie], *, domain: str, browser: str, store: Path | None) -> None:
         raise NotImplementedError
 
