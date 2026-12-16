@@ -95,7 +95,6 @@ def test_reads_the_domain_from_the_database_and_its_wal(
     assert all(SECRET not in text for text in (repr(jar), *map(repr, jar.cookies())))
 
 
-@pytest.mark.xfail(strict=True, reason="SQL matches the host case-sensitively, Python does not")
 @given(host=mixed_case_hosts())
 def test_a_host_is_selected_whatever_its_case(host: str) -> None:
     """The Python check lower-cases the host, so the SQL that selects rows must not miss one

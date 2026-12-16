@@ -172,6 +172,8 @@ def safari_store(profile: Profile) -> Path:
 
 
 def _like(domain: str) -> str:
+    """The LIKE pattern for the subdomains of `domain`. LIKE ignores ASCII case, and the exact
+    matches beside it use NOCASE, so the SQL selects every row that `_host` then lower-cases."""
     return "%." + domain.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
@@ -256,7 +258,8 @@ def read_chromium(browser: str, db: Path, layout: ChromiumLayout, domain: str, p
         unpartitioned = "AND top_frame_site_key = ''" if "top_frame_site_key" in columns else ""
         rows = connection.execute(
             f"SELECT host_key, name, value, encrypted_value, path, expires_utc, {secure} FROM cookies"
-            f" WHERE (host_key = ? OR host_key = ? OR host_key LIKE ? ESCAPE '\\') {unpartitioned} ORDER BY {order}",
+            f" WHERE (host_key COLLATE NOCASE IN (?, ?) OR host_key LIKE ? ESCAPE '\\') {unpartitioned}"
+            f" ORDER BY {order}",
             (domain, "." + domain, _like(domain)),
         ).fetchall()
     meta_version = int(meta[0])
@@ -292,7 +295,7 @@ def read_firefox(db: Path, domain: str, picks: Picks) -> list[Cookie]:
         order = "creationTime" if "creationTime" in columns else "id"
         rows = connection.execute(
             "SELECT host, name, value, path, expiry, isSecure FROM moz_cookies"
-            " WHERE originAttributes = '' AND (host = ? OR host = ? OR host LIKE ? ESCAPE '\\')"
+            " WHERE originAttributes = '' AND (host COLLATE NOCASE IN (?, ?) OR host LIKE ? ESCAPE '\\')"
             f" ORDER BY {order}",
             (domain, "." + domain, _like(domain)),
         ).fetchall()
