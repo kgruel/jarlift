@@ -26,7 +26,8 @@ Each guarantee names the tests that hold it.
    keyring or a parser are raised `from None`, so a traceback does not show them. (`test_hygiene.py`,
    `test_jar.py`)
 6. **The store stays in the profile.** jarlift opens a store without following a symlink, refuses a
-   symlink anywhere below the profile directory, and refuses a file another user owns. (`test_chromium.py`)
+   symlink anywhere below the profile directory, a symlink loop, a file that is not a regular file
+   (a FIFO is refused without blocking), and a file another user owns. (`test_chromium.py`, `test_netscape.py`)
 7. **No network, no process, no logging.** `src/` imports none of them, and only `_ytdlp.py` imports
    yt-dlp. yt-dlp starts a process only to ask the OS keyring. (`test_ratchets.py`)
 8. **The keyring is asked only when needed.** A read that selects no encrypted cookie, or only v10

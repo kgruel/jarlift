@@ -71,7 +71,7 @@ never a value.
 | `AmbiguousProfile` | `ambiguous-profile` | Firefox has several profiles and `profile` is None. |
 | `PermissionDenied` | `permission-denied` | The operating system refused to read the store. |
 | `FullDiskAccessDenied` | `fda-denied` | macOS refused to read Safari's store. Grant Full Disk Access. |
-| `UnsafePath` | `unsafe-path` | The store is a symlink, leaves the profile, or belongs to another user. |
+| `UnsafePath` | `unsafe-path` | The store is a symlink, leaves the profile, is not a regular file, or belongs to another user. |
 | `KeyringDenied` | `keyring-denied` | The keyring gave no key for a selected encrypted cookie. |
 | `Undecryptable` | `undecryptable` | A selected cookie could not be decrypted. `error.names` lists it. |
 | `StoreBusy` | `store-busy` | The store changed during each of three copies. |

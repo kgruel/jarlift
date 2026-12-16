@@ -42,7 +42,8 @@ class FullDiskAccessDenied(PermissionDenied):
 
 
 class UnsafePath(JarliftError):
-    """The store is a symlink, leaves the profile directory, belongs to another user, or is readable by others."""
+    """The store is a symlink, leaves the profile directory, is not a regular file, belongs to another
+    user, or is readable by others."""
 
     kind = "unsafe-path"
 
