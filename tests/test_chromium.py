@@ -269,6 +269,19 @@ def test_a_symlinked_directory_inside_the_profile_is_refused(tmp_path: Path) -> 
         store.close()
 
 
+@pytest.mark.xfail(strict=True, reason="opening a FIFO blocks until a writer comes")
+@pytest.mark.parametrize("which", ["Cookies", "Cookies-wal"])
+def test_a_fifo_in_place_of_the_store_is_refused_without_blocking(tmp_path: Path, no_hang: None, which: str) -> None:
+    network = tmp_path / "Default" / "Network"
+    network.mkdir(parents=True)
+    if which == "Cookies-wal":
+        ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1")]).close()
+        (network / "Cookies-wal").unlink(missing_ok=True)
+    os.mkfifo(network / which, 0o600)
+    with pytest.raises(UnsafePath):
+        read("chromium", domain=DOMAIN, profile=tmp_path / "Default")
+
+
 def test_a_store_owned_by_another_user_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1")])
     uid = os.getuid()

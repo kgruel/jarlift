@@ -143,6 +143,14 @@ def test_read_file_refuses_a_symlink(tmp_path: Path) -> None:
         read_file(link, domain="example.com")
 
 
+@pytest.mark.xfail(strict=True, reason="opening a FIFO blocks until a writer comes")
+def test_read_file_refuses_a_fifo_without_blocking(tmp_path: Path, no_hang: None) -> None:
+    fifo = tmp_path / "cookies.txt"
+    os.mkfifo(fifo, 0o600)
+    with pytest.raises(UnsafePath):
+        read_file(fifo, domain="example.com")
+
+
 def test_read_file_names_a_missing_file(tmp_path: Path) -> None:
     with pytest.raises(NoStore):
         read_file(tmp_path / "absent.txt", domain="example.com")

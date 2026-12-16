@@ -4,8 +4,9 @@ the real Keychain or the real Secret Service."""
 
 from __future__ import annotations
 
+import signal
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
@@ -44,3 +45,19 @@ def keyring(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
         monkeypatch.setattr(yt_dlp.cookies, "_get_linux_keyring_password", password)
 
     return answer_with
+
+
+@pytest.fixture
+def no_hang() -> Generator[None]:
+    """Fail the test, instead of hanging the run, when it blocks for 5 seconds."""
+
+    def hung(signum: int, frame: object) -> None:
+        raise TimeoutError("the test blocked for 5 seconds")
+
+    previous = signal.signal(signal.SIGALRM, hung)
+    signal.alarm(5)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
