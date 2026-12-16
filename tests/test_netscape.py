@@ -37,7 +37,12 @@ class Boom(Exception):
     pass
 
 
-@given(items=unique_cookies, mask=st.sampled_from([0o002, 0o022, 0o000, 0o077]), fail=st.booleans())
+# Umasks that leave the owner's bits alone, and umasks that clear some of them, so the explicit
+# chmod and fchmod after creation are what the test sees.
+UMASKS = [0o000, 0o002, 0o022, 0o077, 0o177, 0o277, 0o377, 0o477, 0o777]
+
+
+@given(items=unique_cookies, mask=st.sampled_from(UMASKS), fail=st.booleans())
 def test_the_file_is_private_and_gone_afterwards(items: list[Cookie], mask: int, fail: bool) -> None:
     """J3. The file is 0600 in a 0700 directory whatever the umask, and both are gone on exit,
     including an exit by exception."""
