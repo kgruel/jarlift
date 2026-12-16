@@ -6,14 +6,16 @@ import importlib
 import os
 import shutil
 import sqlite3
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yt_dlp.cookies
 from hypothesis import given
 from hypothesis import strategies as st
-from stores import V11_PASSWORD, ChromiumStore, Row, store_order
+from stores import MAC_PASSWORD, V11_PASSWORD, ChromiumStore, Row, store_order
 from strategies import DOMAIN, INSIDE, PATHS, SECRET, expiries, mixed_case_hosts, names, secrets
 
 import jarlift
@@ -209,6 +211,53 @@ def test_v10_cookies_never_ask_the_keyring(tmp_path: Path) -> None:
         assert dict(read("chromium", domain=DOMAIN, profile=store.profile)) == {"a": "1", "b": "2"}
     finally:
         store.close()
+
+
+@pytest.fixture
+def keychain(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Run as macOS, with a Keychain that answers MAC_PASSWORD. Returns the items asked for."""
+    asked: list[str] = []
+
+    def password(keyring_name: str, logger: object) -> bytes:
+        asked.append(keyring_name)
+        return MAC_PASSWORD
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(yt_dlp.cookies, "_get_mac_keyring_password", password)
+    return asked
+
+
+@pytest.mark.parametrize("meta_version", [23, 24])
+def test_macos_asks_the_keychain_once_for_v10_cookies(tmp_path: Path, keychain: list[str], meta_version: int) -> None:
+    store = ChromiumStore(tmp_path / "Default", meta_version=meta_version).put_all(
+        [
+            Row(DOMAIN, "a", "1", scheme="mac"),
+            Row(DOMAIN, "b", "2", scheme="mac"),
+            Row(DOMAIN, "c", "3", scheme="legacy"),
+        ]
+    )
+    try:
+        assert dict(read("chromium", domain=DOMAIN, profile=store.profile)) == {"a": "1", "b": "2", "c": "3"}
+    finally:
+        store.close()
+    assert keychain == ["Chromium"]
+
+
+@pytest.mark.xfail(strict=True, reason="the Mac decryptor asks the Keychain when it is built")
+def test_macos_never_asks_the_keychain_without_a_v10_cookie(tmp_path: Path, keychain: list[str]) -> None:
+    """Guarantee 8 on macOS: a value without the v10 prefix is plaintext and needs no key."""
+    store = ChromiumStore(tmp_path / "Default").put_all(
+        [
+            Row(DOMAIN, "a", "1", scheme="legacy"),
+            Row(DOMAIN, "b", "2", scheme="plain"),
+            Row("other.org", "c", "3", scheme="mac"),
+        ]
+    )
+    try:
+        assert dict(read("chromium", domain=DOMAIN, profile=store.profile)) == {"a": "1", "b": "2"}
+    finally:
+        store.close()
+    assert keychain == []
 
 
 def test_a_control_character_in_a_value_is_refused_without_the_value(tmp_path: Path) -> None:

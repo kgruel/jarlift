@@ -27,6 +27,8 @@ def chromium_key(password: bytes) -> bytes:
 
 
 V10_KEY = chromium_key(b"peanuts")
+MAC_PASSWORD = b"jarlift-test-keychain-password"
+MAC_KEY = hashlib.pbkdf2_hmac("sha1", MAC_PASSWORD, b"saltysalt", 1003, 16)  # macOS: 1003 iterations
 V11_KEY = chromium_key(V11_PASSWORD)
 WRONG_KEY = chromium_key(b"not-the-key")
 
@@ -46,6 +48,8 @@ class Row:
     wrong-key: v10 under a key Chromium never used. v99: an unknown version prefix.
     truncated: v10 with a ciphertext that is not a whole number of AES blocks.
     other-host: v10 under the right key, but from meta version 24 its domain hash is another host's.
+    mac: v10 under the macOS key derived from MAC_PASSWORD.
+    legacy: the plaintext itself in `encrypted_value`, as macOS reads any value without a v10 prefix.
     """
 
     host_key: str
@@ -80,6 +84,10 @@ def encrypt(row: Row, meta_version: int) -> tuple[str, bytes]:
             return "", b"v10" + aes_cbc(V10_KEY, plaintext)
         case "v11":
             return "", b"v11" + aes_cbc(V11_KEY, plaintext)
+        case "mac":
+            return "", b"v10" + aes_cbc(MAC_KEY, plaintext)
+        case "legacy":
+            return "", row.value.encode()
         case "wrong-key":
             return "", b"v10" + aes_cbc(WRONG_KEY, plaintext)
         case "v99":
