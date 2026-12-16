@@ -10,8 +10,10 @@ yt-dlp is handed a logger that discards everything: its debug lines can hold raw
 
 from __future__ import annotations
 
+import functools
 import http.cookiejar
 import struct
+import sys
 from dataclasses import dataclass
 
 from yt_dlp import aes, cookies
@@ -59,15 +61,26 @@ class ChromiumKeys:
 
     yt-dlp's own `decrypt` cannot report a wrong key: its PKCS#7 unpad does not validate. So
     jarlift takes the derived keys and decrypts with its own checks (`_chromium.py`). The OS
-    keyring is asked at most once, and only when a selected cookie needs it.
+    keyring is asked at most once, and only when a selected cookie needs it: the decryptor is
+    built on first need, because yt-dlp's macOS decryptor asks the Keychain when it is built.
     """
 
     def __init__(self, browser_dir: str, keyring_name: str, meta_version: int) -> None:
-        self._decryptor = cookies.get_cookie_decryptor(browser_dir, keyring_name, _Logger(), meta_version=meta_version)
+        self._browser_dir = browser_dir
+        self._keyring_name = keyring_name
+        self._meta_version = meta_version
+
+    @functools.cached_property
+    def _decryptor(self) -> object:
+        return cookies.get_cookie_decryptor(
+            self._browser_dir, self._keyring_name, _Logger(), meta_version=self._meta_version
+        )
 
     def for_version(self, version: bytes) -> tuple[bytes, ...] | None:
         """The keys to try, in order, for a value with this 3-byte prefix. None means the value
         is stored as plaintext (macOS, any prefix but v10). An empty tuple means no key fits."""
+        if sys.platform == "darwin" and version != b"v10":
+            return None
         decryptor = self._decryptor
         if isinstance(decryptor, cookies.LinuxChromeCookieDecryptor):
             if version == b"v10":
@@ -84,11 +97,9 @@ class ChromiumKeys:
                 return (key, decryptor._empty_key)
             return ()
         if isinstance(decryptor, cookies.MacChromeCookieDecryptor):
-            if version == b"v10":
-                if decryptor._v10_key is None:
-                    raise KeyringDenied("the macOS Keychain gave no Safe Storage password for v10 cookies")
-                return (decryptor._v10_key,)
-            return None
+            if decryptor._v10_key is None:
+                raise KeyringDenied("the macOS Keychain gave no Safe Storage password for v10 cookies")
+            return (decryptor._v10_key,)
         return ()
 
 

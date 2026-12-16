@@ -30,7 +30,8 @@ Each guarantee names the tests that hold it.
 7. **No network, no process, no logging.** `src/` imports none of them, and only `_ytdlp.py` imports
    yt-dlp. yt-dlp starts a process only to ask the OS keyring. (`test_ratchets.py`)
 8. **The keyring is asked only when needed.** A read that selects no encrypted cookie, or only v10
-   cookies on Linux, never calls the keyring. (`test_chromium.py`)
+   cookies on Linux, never calls the keyring. On macOS only a selected v10 cookie asks the Keychain,
+   once per read. (`test_chromium.py`)
 
 ## How a read works
 
@@ -94,9 +95,9 @@ The pin has a cost. An application that also uses yt-dlp for downloads must use 
 - Linux Chromium v10 and v11, meta versions 23 and 24, Firefox schemas 15 to 17, and Safari's file
   format run on every platform in CI against synthetic stores. The tests set `sys.platform` to
   `"linux"`, and replace the OS keyring with a stub that fails the test if it is reached.
-- **Untested: the macOS Keychain path.** jarlift builds yt-dlp's Mac decryptor and takes its v10 key.
-  The tests check that the attribute exists, but no test reads a Keychain or decrypts a Mac value.
-  A Mac vector needs a known Safe Storage password.
+- **Untested on a real Mac: the Keychain.** jarlift builds yt-dlp's Mac decryptor and takes its v10
+  key. The tests stub the Keychain with a known Safe Storage password and decrypt synthetic macOS v10
+  values (1003 PBKDF2 iterations), but no test reads a real Keychain or a value a real browser wrote.
 - **Untested on a real Mac:** Safari's Full Disk Access denial. The test raises `EACCES` with a 0000
   file mode. macOS gives `EPERM` without Full Disk Access, and jarlift maps both to `FullDiskAccessDenied`.
 

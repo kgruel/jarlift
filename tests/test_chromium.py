@@ -243,7 +243,6 @@ def test_macos_asks_the_keychain_once_for_v10_cookies(tmp_path: Path, keychain: 
     assert keychain == ["Chromium"]
 
 
-@pytest.mark.xfail(strict=True, reason="the Mac decryptor asks the Keychain when it is built")
 def test_macos_never_asks_the_keychain_without_a_v10_cookie(tmp_path: Path, keychain: list[str]) -> None:
     """Guarantee 8 on macOS: a value without the v10 prefix is plaintext and needs no key."""
     store = ChromiumStore(tmp_path / "Default").put_all(
