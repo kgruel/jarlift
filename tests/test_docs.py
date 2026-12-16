@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 import jarlift
 
 ROOT = Path(__file__).parent.parent
@@ -32,7 +30,6 @@ def _named_files(text: str) -> set[str]:
     return set(re.findall(r"(?:`|\btests/)([A-Za-z0-9_]+\.py)\b", text))
 
 
-@pytest.mark.xfail(strict=True, reason="_ytdlp.py names _chromium.py, which does not exist")
 def test_every_python_file_the_text_names_exists() -> None:
     """A module or test named in the docs, a docstring or a comment exists, in src/jarlift or tests."""
     present = {p.name for p in (ROOT / "src" / "jarlift").glob("*.py")} | {

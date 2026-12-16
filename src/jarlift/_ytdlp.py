@@ -60,7 +60,7 @@ class ChromiumKeys:
     """The AES keys for one Chromium store, from yt-dlp's decryptor for this platform.
 
     yt-dlp's own `decrypt` cannot report a wrong key: its PKCS#7 unpad does not validate. So
-    jarlift takes the derived keys and decrypts with its own checks (`_chromium.py`). The OS
+    jarlift takes the derived keys and decrypts with its own checks (`_browsers.py`). The OS
     keyring is asked at most once, and only when a selected cookie needs it: the decryptor is
     built on first need, because yt-dlp's macOS decryptor asks the Keychain when it is built.
     """
