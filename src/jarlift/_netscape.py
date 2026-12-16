@@ -45,7 +45,10 @@ def netscape_file(jar: Jar) -> Generator[Path]:
 
 
 def _parse(text: str, path: Path) -> Iterable[Cookie]:
-    for number, line in enumerate(text.splitlines(), start=1):
+    # Lines end at LF, or CRLF. Not str.splitlines: it also ends a line at U+2028, NEL, form feed
+    # and other characters that a cookie value may hold.
+    for number, line in enumerate(text.split("\n"), start=1):
+        line = line.removesuffix("\r")
         if line.startswith(_HTTP_ONLY):
             line = line.removeprefix(_HTTP_ONLY)
         elif not line.strip() or line.startswith("#"):

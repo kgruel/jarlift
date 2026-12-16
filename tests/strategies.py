@@ -20,8 +20,9 @@ secrets = values.map(lambda v: SECRET + v)
 expiries = st.one_of(st.none(), st.integers(min_value=1_000_000_000, max_value=3_000_000_000))
 
 
-# Any text a Cookie accepts: everything but tab, CR, LF and NUL, Unicode line separators included.
-any_text = st.text(st.characters(exclude_characters="\t\r\n\x00"), max_size=12)
+# Any text a Cookie accepts: everything but tab, CR, LF, NUL and lone surrogates, Unicode line
+# separators included.
+any_text = st.text(st.characters(exclude_categories=["Cs"], exclude_characters="\t\r\n\x00"), max_size=12)
 
 
 @st.composite
