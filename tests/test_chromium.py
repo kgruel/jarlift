@@ -320,6 +320,24 @@ def test_a_store_that_keeps_changing_is_busy(tmp_path: Path, monkeypatch: pytest
         store.close()
 
 
+@pytest.mark.xfail(strict=True, reason="copy_file drops the tail of a short os.write")
+@given(limit=st.integers(min_value=1, max_value=8192))
+def test_a_short_write_still_copies_the_whole_store(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
+    """POSIX lets os.write write fewer bytes than it was given; the snapshot must still be whole."""
+    write = os.write
+    with tempfile.TemporaryDirectory() as scratch:
+        store = ChromiumStore(Path(scratch) / "Default").put_all([Row(DOMAIN, f"n{i}", "x" * 300) for i in range(20)])
+        store.checkpoint()
+        store.put(Row(DOMAIN, "fresh", "in-the-wal"))
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(os, "write", lambda fd, data: write(fd, bytes(data)[:limit]))
+                jar = read("chromium", domain=DOMAIN, profile=store.profile)
+        finally:
+            store.close()
+    assert len(jar) == 21 and jar["fresh"] == "in-the-wal"
+
+
 def test_the_snapshot_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scratch = tmp_path / "tmp"
     scratch.mkdir()
