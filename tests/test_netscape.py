@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from strategies import DOMAIN, SECRET, any_text, cookies
+from strategies import DOMAIN, SECRET, any_text, cookies, names
 from yt_dlp.cookies import YoutubeDLCookieJar
 
 from jarlift import Cookie, Jar, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
@@ -64,15 +64,29 @@ def test_the_file_is_private_and_gone_afterwards(items: list[Cookie], mask: int,
 def _fields(c: http.cookiejar.Cookie) -> tuple[object, ...]:
     # A session cookie is written with expiry 0, as curl writes it. http.cookiejar keeps the 0
     # (bpo-17164); yt-dlp turns it into None.
+    # A nameless cookie is written with an empty name field. http.cookiejar loads it as a cookie
+    # with that text as its name and no value, saves it back as the same line, and sends the same
+    # header as Jar.header: the bare text.
+    name, value = ("", c.name) if c.value is None else (c.name, c.value)
     domain = c.domain.removeprefix(".")
-    return (c.name, c.value, domain, not c.domain_initial_dot, c.path, c.secure, c.expires or None)
+    return (name, value, domain, not c.domain_initial_dot, c.path, c.secure, c.expires or None)
 
 
 def _ours(c: Cookie) -> tuple[object, ...]:
     return (c.name, c.value, c.domain, c.host_only, c.path, c.secure, c.expires)
 
 
-@given(items=unique_cookies)
+@given(
+    items=st.lists(
+        cookies(names=st.one_of(st.just(""), names)),
+        max_size=10,
+        # http.cookiejar keys a nameless cookie by its value, so that key must be unique too.
+        unique_by=(
+            lambda c: (c.name, c.domain, c.host_only, c.path),
+            lambda c: (c.name or c.value, c.domain, c.host_only, c.path),
+        ),
+    )
+)
 def test_stdlib_and_ytdlp_load_the_same_cookies(items: list[Cookie]) -> None:
     """The file is the Netscape format that curl, yt-dlp, gallery-dl and http.cookiejar read."""
     with netscape_file(_jar(items)) as path:
