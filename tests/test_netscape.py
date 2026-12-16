@@ -191,7 +191,6 @@ def test_read_file_refuses_a_malformed_line_without_quoting_it(tmp_path: Path, l
     assert SECRET not in str(raised.value)
 
 
-@pytest.mark.xfail(strict=True, reason="read_file lets Jar's ValueError out for a duplicate cookie")
 def test_read_file_refuses_a_cookie_listed_twice(tmp_path: Path) -> None:
     line = "\t".join([".example.com", "TRUE", "/", "FALSE", "0", "sid", SECRET + "x"])
     path = _write(tmp_path / "cookies.txt", f"{line}\n{line.upper().replace('SID', 'sid')}\n")
@@ -221,7 +220,6 @@ valid = st.tuples(
 ).map(lambda t: "\t".join((*t[0], t[1], "FALSE", "0", t[2], SECRET)))
 
 
-@pytest.mark.xfail(strict=True, reason="read_file lets Jar's ValueError out for a duplicate cookie")
 @given(text=st.lists(st.one_of(valid, near_misses, st.text(max_size=20)), max_size=6), crlf=st.booleans())
 def test_read_file_returns_a_jar_or_a_jarlift_error(tmp_path: Path, text: list[str], crlf: bool) -> None:
     """Whatever a cookie file holds, read_file returns a Jar or raises a JarliftError, without the value."""

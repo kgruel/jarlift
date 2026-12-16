@@ -93,4 +93,7 @@ def read_file(path: str | PathLike[str], *, domain: str, names: Iterable[str] | 
         raise StoreUnreadable(f"{target} is not UTF-8") from None
     jar_domain, wanted = select(domain, names)
     chosen = [c for c in _parse(text, target) if wanted(c.domain, c.name)]
-    return Jar(chosen, domain=jar_domain, browser="file", store=target)
+    try:
+        return Jar(chosen, domain=jar_domain, browser="file", store=target)
+    except ValueError as error:  # the same cookie on two lines
+        raise StoreUnreadable(f"{target}: {error}") from None
