@@ -132,7 +132,10 @@ def _firefox_profiles(profile: Profile) -> Iterable[Path]:
             yield root
             for parent in (root, root / "Profiles"):
                 if _is_dir(parent):
-                    yield from sorted(p for p in parent.iterdir() if p.is_dir())
+                    try:
+                        yield from sorted(p for p in parent.iterdir() if p.is_dir())
+                    except PermissionError:
+                        raise PermissionDenied(f"the operating system refused to list {parent}") from None
 
 
 def firefox_store(profile: Profile) -> Path:
@@ -195,7 +198,8 @@ def _refuse(failed: list[str], browser: str, domain: str) -> None:
     if failed:
         listed = ", ".join(repr(n) for n in failed)
         raise Undecryptable(
-            f"{len(failed)} {browser} cookie(s) for {domain} could not be decrypted: {listed}", names=tuple(failed)
+            f"{len(failed)} {browser} cookie(s) for {domain} could not be decrypted or decoded: {listed}",
+            names=tuple(failed),
         )
 
 
@@ -325,6 +329,13 @@ def read_safari(path: Path, domain: str, picks: Picks) -> list[Cookie]:
 
 
 def read_store(browser: str, profile: Profile, domain: str, picks: Picks) -> tuple[list[Cookie], Path]:
+    try:
+        return _read_store(browser, profile, domain, picks)
+    except PermissionError as error:  # a refusal not met above still leaves as a typed error
+        raise PermissionDenied(f"the operating system refused access to {error.filename}") from None
+
+
+def _read_store(browser: str, profile: Profile, domain: str, picks: Picks) -> tuple[list[Cookie], Path]:
     if browser in CHROMIUM_BROWSERS:
         db, layout = chromium_store(browser, profile)
         return read_chromium(browser, db, layout, domain, picks), db
