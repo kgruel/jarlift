@@ -1,0 +1,150 @@
+"""netscape_file: the one file jarlift hands to subprocess tools. read_file: an explicit cookie file."""
+
+from __future__ import annotations
+
+import http.cookiejar
+import os
+import stat
+from collections.abc import Generator
+from contextlib import contextmanager, nullcontext
+from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from strategies import DOMAIN, SECRET, cookies
+from yt_dlp.cookies import YoutubeDLCookieJar
+
+from jarlift import Cookie, Jar, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
+
+pytestmark = pytest.mark.xfail(strict=True, reason="netscape_file and read_file are stubs until the next commit")
+
+unique_cookies = st.lists(cookies(), max_size=10, unique_by=lambda c: (c.name, c.domain, c.host_only, c.path))
+
+
+def _jar(items: list[Cookie]) -> Jar:
+    return Jar(items, domain=DOMAIN, browser="test", store=None)
+
+
+@contextmanager
+def _umask(mask: int) -> Generator[None]:
+    old = os.umask(mask)
+    try:
+        yield
+    finally:
+        os.umask(old)
+
+
+class Boom(Exception):
+    pass
+
+
+@given(items=unique_cookies, mask=st.sampled_from([0o002, 0o022, 0o000, 0o077]), fail=st.booleans())
+def test_the_file_is_private_and_gone_afterwards(items: list[Cookie], mask: int, fail: bool) -> None:
+    """J3. The file is 0600 in a 0700 directory whatever the umask, and both are gone on exit,
+    including an exit by exception."""
+    seen: list[Path] = []
+    with _umask(mask), pytest.raises(Boom) if fail else nullcontext():
+        with netscape_file(_jar(items)) as path:
+            seen.append(path)
+            info = os.lstat(path)
+            assert stat.S_ISREG(info.st_mode)
+            assert stat.S_IMODE(info.st_mode) == 0o600
+            assert stat.S_IMODE(os.lstat(path.parent).st_mode) == 0o700
+            assert info.st_uid == os.getuid()
+            if fail:
+                raise Boom
+    assert not seen[0].exists()
+    assert not seen[0].parent.exists()
+
+
+def _fields(c: http.cookiejar.Cookie) -> tuple[object, ...]:
+    domain = c.domain.removeprefix(".")
+    return (c.name, c.value, domain, not c.domain_initial_dot, c.path, c.secure, c.expires)
+
+
+def _ours(c: Cookie) -> tuple[object, ...]:
+    return (c.name, c.value, c.domain, c.host_only, c.path, c.secure, c.expires)
+
+
+@given(items=unique_cookies)
+def test_stdlib_and_ytdlp_load_the_same_cookies(items: list[Cookie]) -> None:
+    """The file is the Netscape format that curl, yt-dlp, gallery-dl and http.cookiejar read."""
+    with netscape_file(_jar(items)) as path:
+        stdlib = http.cookiejar.MozillaCookieJar()
+        stdlib.load(str(path), ignore_discard=True, ignore_expires=True)
+        ytdlp = YoutubeDLCookieJar(str(path))
+        ytdlp.load(ignore_discard=True, ignore_expires=True)
+    expected = sorted(map(_ours, items), key=repr)
+    assert sorted(map(_fields, stdlib), key=repr) == expected
+    assert sorted(map(_fields, ytdlp), key=repr) == expected
+
+
+@given(items=unique_cookies)
+def test_read_file_reads_back_what_netscape_file_wrote(items: list[Cookie]) -> None:
+    with netscape_file(_jar(items)) as path:
+        jar = read_file(path, domain=DOMAIN)
+    assert sorted(map(_ours, jar.cookies()), key=repr) == sorted(map(_ours, items), key=repr)
+    assert jar.store == path
+
+
+def _write(path: Path, text: str, mode: int = 0o600) -> Path:
+    path.write_text(text)
+    path.chmod(mode)
+    return path
+
+
+LINES = "# Netscape HTTP Cookie File\n" + "\n".join(
+    "\t".join(fields)
+    for fields in [
+        [".example.com", "TRUE", "/", "TRUE", "0", "sid", SECRET + "a"],
+        ["#HttpOnly_www.example.com", "FALSE", "/a", "FALSE", "2000000000", "tok", SECRET + "b"],
+        [".example.org", "TRUE", "/", "FALSE", "0", "other", SECRET + "c"],
+        [".notexample.com", "TRUE", "/", "FALSE", "0", "look", SECRET + "d"],
+    ]
+)
+
+
+def test_read_file_selects_the_domain_and_names(tmp_path: Path) -> None:
+    path = _write(tmp_path / "cookies.txt", LINES + "\n")
+    jar = read_file(path, domain="example.com")
+    assert dict(jar) == {"sid": SECRET + "a", "tok": SECRET + "b"}
+    assert jar.cookies()[1] == Cookie("tok", SECRET + "b", "www.example.com", True, "/a", False, 2000000000)
+    assert dict(read_file(path, domain="example.com", names=["tok"])) == {"tok": SECRET + "b"}
+
+
+@pytest.mark.parametrize("mode", [0o640, 0o604, 0o644, 0o620, 0o602, 0o610])
+def test_read_file_refuses_a_file_others_can_use(tmp_path: Path, mode: int) -> None:
+    path = _write(tmp_path / "cookies.txt", LINES, mode)
+    with pytest.raises(UnsafePath):
+        read_file(path, domain="example.com")
+
+
+def test_read_file_refuses_a_symlink(tmp_path: Path) -> None:
+    target = _write(tmp_path / "real.txt", LINES)
+    link = tmp_path / "cookies.txt"
+    link.symlink_to(target)
+    with pytest.raises(UnsafePath):
+        read_file(link, domain="example.com")
+
+
+def test_read_file_names_a_missing_file(tmp_path: Path) -> None:
+    with pytest.raises(NoStore):
+        read_file(tmp_path / "absent.txt", domain="example.com")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        ".example.com\tTRUE\t/\tTRUE\t0\tsid",  # six fields
+        f".example.com\tMAYBE\t/\tTRUE\t0\tsid\t{SECRET}x",
+        f".example.com\tTRUE\t/\tTRUE\tsoon\tsid\t{SECRET}x",
+        f"example.com\tTRUE\t/\tTRUE\t0\tsid\t{SECRET}x",  # subdomain flag without the leading dot
+    ],
+)
+def test_read_file_refuses_a_malformed_line_without_quoting_it(tmp_path: Path, line: str) -> None:
+    path = _write(tmp_path / "cookies.txt", f"# Netscape HTTP Cookie File\n{line}\n")
+    with pytest.raises(StoreUnreadable) as raised:
+        read_file(path, domain="example.com")
+    assert "line 2" in str(raised.value)
+    assert SECRET not in str(raised.value)
