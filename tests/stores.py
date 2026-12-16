@@ -57,6 +57,17 @@ class Row:
     scheme: str = "v10"
 
 
+def store_order(written: Iterable[Row]) -> list[Row]:
+    """The rows a store holds after these writes, in creation order. The stores below give an
+    overwritten cookie a new creation time, so it moves to the end."""
+    final: dict[tuple[str, str, str], Row] = {}
+    for row in written:
+        key = (row.host_key, row.name, row.path)
+        final.pop(key, None)
+        final[key] = row
+    return list(final.values())
+
+
 def encrypt(row: Row, meta_version: int) -> tuple[str, bytes]:
     plaintext = row.value.encode()
     if meta_version >= 24:

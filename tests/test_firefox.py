@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from stores import FirefoxStore, Row
+from stores import FirefoxStore, Row, store_order
 from strategies import DOMAIN, INSIDE, PATHS, expiries, mixed_case_hosts, names, secrets
 
 from jarlift import AmbiguousProfile, NoStore, read
@@ -53,17 +53,17 @@ def _in_domain(row: Row) -> bool:
 def test_reads_the_domain_from_the_database_and_its_wal(
     before: list[Row], after: list[Row], schema_version: int
 ) -> None:
+    """Rows in the WAL are read too, and the jar keeps the store's creation order."""
     with tempfile.TemporaryDirectory() as scratch:
         store = FirefoxStore(Path(scratch) / "abcd.default", schema_version=schema_version).put_all(before)
         store.checkpoint()
         store.put_all(after)
-        final = {_key(r): r for r in [*before, *after]}
         try:
             jar = read("firefox", domain=DOMAIN, profile=store.profile)
         finally:
             store.close()
     got = [(c.name, c.value, c.domain, c.host_only, c.path, c.secure, c.expires) for c in jar.cookies()]
-    assert sorted(got, key=repr) == sorted((_expected(r) for r in final.values() if _in_domain(r)), key=repr)
+    assert got == [_expected(r) for r in store_order([*before, *after]) if _in_domain(r)]
 
 
 @given(host=mixed_case_hosts())

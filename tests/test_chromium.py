@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from stores import V11_PASSWORD, ChromiumStore, Row
+from stores import V11_PASSWORD, ChromiumStore, Row, store_order
 from strategies import DOMAIN, INSIDE, PATHS, SECRET, expiries, mixed_case_hosts, names, secrets
 
 import jarlift
@@ -79,19 +79,19 @@ def _in_domain(row: Row) -> bool:
 def test_reads_the_domain_from_the_database_and_its_wal(
     keyring: Callable[[object], None], before: list[Row], after: list[Row], meta_version: int
 ) -> None:
-    """Rows written after the last checkpoint live only in Cookies-wal; they are read too."""
+    """Rows written after the last checkpoint live only in Cookies-wal; they are read too, and the
+    jar keeps the store's creation order."""
     keyring(V11_PASSWORD)
     with tempfile.TemporaryDirectory() as scratch:
         store = ChromiumStore(Path(scratch) / "Default", meta_version=meta_version).put_all(before)
         store.checkpoint()
         store.put_all(after)
-        final = {_key(r): r for r in [*before, *after]}
-        expected = [_expected(r) for r in final.values() if _in_domain(r)]
+        expected = [_expected(r) for r in store_order([*before, *after]) if _in_domain(r)]
         try:
             jar = read("chromium", domain=DOMAIN, profile=store.profile)
         finally:
             store.close()
-    assert sorted(_got(jar), key=repr) == sorted(expected, key=repr)
+    assert _got(jar) == expected
     assert all(SECRET not in text for text in (repr(jar), *map(repr, jar.cookies())))
 
 
