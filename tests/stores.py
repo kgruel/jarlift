@@ -45,6 +45,7 @@ class Row:
     plain: in the `value` column. v10 and v11: encrypted with the Linux v10 or v11 key.
     wrong-key: v10 under a key Chromium never used. v99: an unknown version prefix.
     truncated: v10 with a ciphertext that is not a whole number of AES blocks.
+    other-host: v10 under the right key, but from meta version 24 its domain hash is another host's.
     """
 
     host_key: str
@@ -59,11 +60,12 @@ class Row:
 def encrypt(row: Row, meta_version: int) -> tuple[str, bytes]:
     plaintext = row.value.encode()
     if meta_version >= 24:
-        plaintext = hashlib.sha256(row.host_key.encode()).digest() + plaintext
+        hashed = "other.invalid" if row.scheme == "other-host" else row.host_key
+        plaintext = hashlib.sha256(hashed.encode()).digest() + plaintext
     match row.scheme:
         case "plain":
             return row.value, b""
-        case "v10":
+        case "v10" | "other-host":
             return "", b"v10" + aes_cbc(V10_KEY, plaintext)
         case "v11":
             return "", b"v11" + aes_cbc(V11_KEY, plaintext)

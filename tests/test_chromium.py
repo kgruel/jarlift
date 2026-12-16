@@ -144,6 +144,21 @@ def test_an_undecryptable_selected_cookie_refuses_the_jar(good: list[Row], bad: 
     assert SECRET not in str(raised.value)
 
 
+@given(good=st.lists(rows(["plain", "v10"], INSIDE), max_size=5, unique_by=_key), bad=rows(["other-host"], INSIDE))
+def test_a_value_hashed_for_another_host_refuses_the_jar(good: list[Row], bad: Row) -> None:
+    """J2. From meta version 24, the right key is not enough: the value must carry the SHA-256 of
+    its own row's host_key. Padding and UTF-8 alone would accept this row."""
+    good = [r for r in good if _key(r) != _key(bad)]
+    with tempfile.TemporaryDirectory() as scratch:
+        store = ChromiumStore(Path(scratch) / "Default", meta_version=24).put_all([*good, bad])
+        try:
+            with pytest.raises(Undecryptable) as raised:
+                read("chromium", domain=DOMAIN, profile=store.profile)
+        finally:
+            store.close()
+    assert raised.value.names == (bad.name,)
+
+
 @given(good=st.lists(rows(["plain", "v10"], INSIDE), max_size=5, unique_by=_key), bad=rows(BAD, OUTSIDE))
 def test_an_undecryptable_cookie_on_another_domain_is_ignored(good: list[Row], bad: Row) -> None:
     """J2. A bad row on another domain is never decrypted."""
