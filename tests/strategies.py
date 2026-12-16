@@ -20,6 +20,15 @@ secrets = values.map(lambda v: SECRET + v)
 expiries = st.one_of(st.none(), st.integers(min_value=1_000_000_000, max_value=3_000_000_000))
 
 
+@st.composite
+def mixed_case_hosts(draw: st.DrawFn) -> str:
+    """A host of INSIDE with its letters in any case, with or without a leading dot."""
+    host = draw(st.sampled_from(INSIDE))
+    upper = draw(st.lists(st.booleans(), min_size=len(host), max_size=len(host)))
+    dot = "." if draw(st.booleans()) else ""
+    return dot + "".join(c.upper() if u else c for c, u in zip(host, upper, strict=True))
+
+
 # Any text a Cookie accepts: everything but tab, CR, LF, NUL and lone surrogates, Unicode line
 # separators included.
 any_text = st.text(st.characters(exclude_categories=["Cs"], exclude_characters="\t\r\n\x00"), max_size=12)

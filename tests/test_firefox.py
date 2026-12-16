@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from stores import FirefoxStore, Row
-from strategies import DOMAIN, INSIDE, PATHS, expiries, names, secrets
+from strategies import DOMAIN, INSIDE, PATHS, expiries, mixed_case_hosts, names, secrets
 
 from jarlift import AmbiguousProfile, NoStore, read
 
@@ -64,6 +64,22 @@ def test_reads_the_domain_from_the_database_and_its_wal(
             store.close()
     got = [(c.name, c.value, c.domain, c.host_only, c.path, c.secure, c.expires) for c in jar.cookies()]
     assert sorted(got, key=repr) == sorted((_expected(r) for r in final.values() if _in_domain(r)), key=repr)
+
+
+@pytest.mark.xfail(strict=True, reason="SQL matches the host case-sensitively, Python does not")
+@given(host=mixed_case_hosts())
+def test_a_host_is_selected_whatever_its_case(host: str) -> None:
+    """The Python check lower-cases the host, so the SQL that selects rows must not miss one
+    that differs only in case."""
+    with tempfile.TemporaryDirectory() as scratch:
+        store = FirefoxStore(Path(scratch) / "abcd.default").put_all([Row(host, "sid", "1", scheme="plain")])
+        try:
+            jar = read("firefox", domain=DOMAIN, profile=store.profile)
+        finally:
+            store.close()
+    assert [(c.name, c.domain, c.host_only) for c in jar.cookies()] == [
+        ("sid", host.removeprefix(".").lower(), not host.startswith("."))
+    ]
 
 
 def test_a_cookie_refreshed_after_the_last_checkpoint_is_seen(tmp_path: Path) -> None:

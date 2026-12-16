@@ -14,7 +14,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from stores import V11_PASSWORD, ChromiumStore, Row
-from strategies import DOMAIN, INSIDE, PATHS, SECRET, expiries, names, secrets
+from strategies import DOMAIN, INSIDE, PATHS, SECRET, expiries, mixed_case_hosts, names, secrets
 
 import jarlift
 from jarlift import (
@@ -93,6 +93,22 @@ def test_reads_the_domain_from_the_database_and_its_wal(
             store.close()
     assert sorted(_got(jar), key=repr) == sorted(expected, key=repr)
     assert all(SECRET not in text for text in (repr(jar), *map(repr, jar.cookies())))
+
+
+@pytest.mark.xfail(strict=True, reason="SQL matches the host case-sensitively, Python does not")
+@given(host=mixed_case_hosts())
+def test_a_host_is_selected_whatever_its_case(host: str) -> None:
+    """The Python check lower-cases the host, so the SQL that selects rows must not miss one
+    that differs only in case."""
+    with tempfile.TemporaryDirectory() as scratch:
+        store = ChromiumStore(Path(scratch) / "Default").put_all([Row(host, "sid", "1", scheme="plain")])
+        try:
+            jar = read("chromium", domain=DOMAIN, profile=store.profile)
+        finally:
+            store.close()
+    assert [(c.name, c.domain, c.host_only) for c in jar.cookies()] == [
+        ("sid", host.removeprefix(".").lower(), not host.startswith("."))
+    ]
 
 
 def test_a_cookie_refreshed_after_the_last_checkpoint_is_seen(tmp_path: Path) -> None:
