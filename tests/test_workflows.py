@@ -195,3 +195,49 @@ def test_ci_installs_the_spock_that_dev_check_names() -> None:
     if not list(ROOT.glob("specs/*.spock")):
         pytest.skip("no specs/*.spock: CI skips the step")
     assert named == {pinned}, "SPOCK_VERSION in the dev scripts and in ci.yml differ"
+
+
+#: Each runner in ci.yml's matrix: the RUNNER_OS and RUNNER_ARCH GitHub sets on it, and the spock
+#: release target built for that OS and CPU.
+RUNNERS = {
+    "ubuntu-latest": ("Linux", "X64", "x86_64-unknown-linux-musl"),
+    "macos-latest": ("macOS", "ARM64", "aarch64-apple-darwin"),
+}
+
+
+def test_every_ci_runner_has_a_spock_target() -> None:
+    (row,) = re.findall(r"^        os: \[(.*)\]$", (WORKFLOWS / "ci.yml").read_text(encoding="utf-8"), re.M)
+    assert [os_.strip() for os_ in row.split(",")] == list(RUNNERS)
+
+
+@pytest.mark.parametrize("runner", list(RUNNERS))
+def test_ci_downloads_the_spock_built_for_the_runner(runner: str, tmp_path: Path) -> None:
+    """The step downloads the release archive for the runner's OS and CPU. An archive whose
+    checksum does not match stops the step before spock reaches PATH. A stub curl records the URL
+    and writes an archive that cannot match."""
+    runner_os, arch, target = RUNNERS[runner]
+    (step,) = [step for step in _ci_steps() if step.get("name") == "Install spock"]
+    pinned = dict(re.findall(r'^([A-Z0-9_]+): "?([^"\n]*?)"?$', step["env"], re.M))
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    (stubs / "curl").write_text(
+        '#!/usr/bin/env bash\nwhile [ $# -gt 1 ]; do [ "$1" = -o ] && out="$2"; shift; done\n'
+        'echo "$1" >> "$CURL_LOG"\necho "not spock" > "$out"\n',
+        encoding="utf-8",
+    )
+    (stubs / "curl").chmod(0o755)
+    (tmp_path / "temp").mkdir()
+    env = {
+        **pinned,
+        "PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}",
+        "RUNNER_OS": runner_os,
+        "RUNNER_ARCH": arch,
+        "RUNNER_TEMP": str(tmp_path / "temp"),
+        "GITHUB_PATH": str(tmp_path / "github_path"),
+        "CURL_LOG": str(tmp_path / "curl.log"),
+    }
+    done = subprocess.run(["bash", "-e", "-c", _script(step)], env=env, capture_output=True, text=True)
+    assert done.returncode != 0, "an archive with the wrong checksum was accepted"
+    url = f"https://github.com/leostera/spock/releases/download/v{pinned['SPOCK_VERSION']}/spock-{target}.tar.gz"
+    assert (tmp_path / "curl.log").read_text(encoding="utf-8").splitlines() == [url]
+    assert not (tmp_path / "github_path").exists(), "spock reached PATH"
