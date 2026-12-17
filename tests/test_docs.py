@@ -512,6 +512,10 @@ def test_the_line_citation_pattern() -> None:
     ]
 
 
+def test_a_line_citation_may_start_with_dot_slash() -> None:
+    assert _line_citations("`./src/x.py:9` and ./dev:4", {"src/x.py", "x.py", "dev"}) == ["./src/x.py:9", "./dev:4"]
+
+
 def test_markdown_cites_symbols_not_line_numbers() -> None:
     names = _tree_files(ROOT)
     files = _path_suffixes(names)
@@ -691,6 +695,27 @@ def test_the_readme_link_rules() -> None:
         "https://raw.githubusercontent.com/o/r/v1.0.0/gone.png: no gone.png in this tree",
         "https://github.com/o/r/tree/v0.9.0/docs: pinned to v0.9.0, not v1.0.0",
         "LICENSE: relative, so PyPI cannot follow it; use https://github.com/o/r/blob/v1.0.0/<path>",
+    ]
+
+
+def test_the_readme_link_rules_read_every_link_form() -> None:
+    """Single-quoted and parenthesised link titles, single-quoted HTML attributes, http, and the
+    owner and repository in any case."""
+    repo = "https://github.com/o/r"
+    text = "\n".join(
+        [
+            "[api](docs/api.md 'API') [design](DESIGN.md (Design))",
+            "<a href='LICENSE'>licence</a>",
+            "[http](http://github.com/o/r/blob/main/a.md) [case](https://GitHub.com/O/R/blob/main/a.md)",
+        ]
+    )
+    relative = ": relative, so PyPI cannot follow it; use https://github.com/o/r/blob/v1.0.0/<path>"
+    assert _readme_link_problems(text, repo, "1.0.0", {"a.md"}) == [
+        "docs/api.md" + relative,
+        "DESIGN.md" + relative,
+        "LICENSE" + relative,
+        "http://github.com/o/r/blob/main/a.md: pinned to main, not v1.0.0",
+        "https://GitHub.com/O/R/blob/main/a.md: pinned to main, not v1.0.0",
     ]
 
 
