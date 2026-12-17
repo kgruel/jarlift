@@ -38,7 +38,7 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 # --- config: the only lines that differ between libraries ----------------------------------------
@@ -117,7 +117,10 @@ def test_the_listing_walks_a_tree_that_is_not_a_git_checkout(tmp_path: Path) -> 
 
 @settings(deadline=None, max_examples=25)
 @given(stem=st.text(st.characters(exclude_categories=("Cc", "Cs"), exclude_characters="/\\"), min_size=1, max_size=20))
-def test_the_listing_names_a_file_as_it_is_on_disk(stem: str) -> None:
+@example(stem="e\u0301")
+def test_the_listing_names_a_file_by_a_name_that_opens_it(stem: str) -> None:
+    """On macOS, git lists a decomposed name such as "e\u0301" composed, and the file system opens
+    the file by either form. So the check is that the one name listed opens the file written."""
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
@@ -125,7 +128,8 @@ def test_the_listing_names_a_file_as_it_is_on_disk(stem: str) -> None:
             (root / f"{stem}.md").write_text("x", encoding="utf-8")
         except OSError:
             return
-        assert _markdown(root) == [f"{stem}.md"]
+        (listed,) = _markdown(root)
+        assert (root / listed).samefile(root / f"{stem}.md")
 
 
 # --- runnable samples ------------------------------------------------------------------------------
