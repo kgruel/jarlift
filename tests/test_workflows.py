@@ -133,7 +133,7 @@ def test_nothing_is_tested_built_or_uploaded_before_the_guard_passes() -> None:
     assert re.search(r"^    needs: guard$", jobs["ci"], re.M)
     assert re.search(r"^    uses: \./\.github/workflows/ci\.yml$", jobs["ci"], re.M)
     assert re.search(r"^    needs: \[guard, ci\]$", jobs["publish"], re.M)
-    assert not re.search(r"^    (?:if|continue-on-error):", jobs["guard"] + jobs["publish"], re.M)
+    assert not re.search(r"^    (?:if|continue-on-error):", jobs["guard"] + jobs["ci"] + jobs["publish"], re.M)
 
 
 def test_the_guard_step_is_a_name_and_a_script_and_nothing_else() -> None:
@@ -144,10 +144,11 @@ def test_the_guard_step_is_a_name_and_a_script_and_nothing_else() -> None:
 
 def test_publish_builds_checks_and_uploads_with_skip_existing() -> None:
     steps = _steps(_jobs("publish.yml")["publish"])
-    labels = [_label(step) for step in steps]
-    assert labels[-3:] == ["Build distributions", "Verify distributions", "Publish to PyPI"]
-    assert steps[-1]["uses"] == "pypa/gh-action-pypi-publish@release/v1"
-    assert "skip-existing: true" in steps[-1]["with"]
+    assert steps[-3:] == [
+        {"name": "Build distributions", "run": "uv build"},
+        {"name": "Verify distributions", "run": "uvx twine check --strict dist/*"},
+        {"name": "Publish to PyPI", "uses": "pypa/gh-action-pypi-publish@release/v1", "with": "\nskip-existing: true"},
+    ]
 
 
 # --- ci.yml ----------------------------------------------------------------------------------------
@@ -166,6 +167,11 @@ def test_ci_runs_dev_check_and_nothing_else_that_checks_the_code() -> None:
     ]
     assert steps[-1] == {"name": "Check", "run": "./dev check"}
     assert os.access(ROOT / "dev", os.X_OK), "./dev is not executable"
+    assert not re.search(r"^    (?:if|continue-on-error):", _jobs("ci.yml")["check"], re.M)
+    skippable = [_label(step) for step in steps if {"if", "continue-on-error"} & set(step)]
+    assert skippable == ["Install spock"], "only the spock step may be skipped"
+    (spock,) = [step for step in steps if step.get("name") == "Install spock"]
+    assert "continue-on-error" not in spock
 
 
 def test_ci_tests_every_python_the_package_claims() -> None:
@@ -174,7 +180,10 @@ def test_ci_tests_every_python_the_package_claims() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     claimed = re.findall(r'"Programming Language :: Python :: (3\.\d+)"', pyproject)
     assert [v.strip().strip('"') for v in matrix.split(",")] == claimed
-    assert "python-version: ${{ matrix.python-version }}" in text, "setup-uv sets UV_PYTHON per cell"
+    (setup_uv,) = [step for step in _ci_steps() if step.get("uses", "").startswith("astral-sh/setup-uv@")]
+    assert re.search(r"^python-version: \$\{\{ matrix\.python-version \}\}(?:\s|$)", setup_uv.get("with", ""), re.M), (
+        "setup-uv sets UV_PYTHON per cell"
+    )
 
 
 def test_ci_fetches_the_tags_the_changelog_test_compares() -> None:
