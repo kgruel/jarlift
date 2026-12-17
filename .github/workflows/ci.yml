@@ -26,18 +26,29 @@ jobs:
           version: "latest"
           python-version: ${{ matrix.python-version }}  # sets UV_PYTHON, which ./dev check runs under
 
-      # The release's static binary, checked against the SHA-256 from its SHA256SUMS.txt. Without
-      # spock on PATH, ./dev check fails under CI rather than skip specs/.
+      # The release's binary for the runner's OS and CPU, checked against the SHA-256 from the
+      # release's SHA256SUMS.txt. Without spock on PATH, ./dev check fails under CI rather than skip
+      # specs/.
       - name: Install spock
         if: hashFiles('specs/*.spock') != ''
         env:
           SPOCK_VERSION: "0.13.0"
-          SPOCK_SHA256: 39376294f2be3d9941abfba63be657b356c8475687f0330fe99413e66aaba8d2
         run: |
+          case "${RUNNER_OS}/${RUNNER_ARCH}" in
+            Linux/X64)
+              target=x86_64-unknown-linux-musl
+              sha256=39376294f2be3d9941abfba63be657b356c8475687f0330fe99413e66aaba8d2 ;;
+            macOS/ARM64)
+              target=aarch64-apple-darwin
+              sha256=f3f295a930289638637a91cd6870f14bbe94c718957e8858905cc8a118b4f147 ;;
+            *)
+              echo "::error::no spock ${SPOCK_VERSION} build is pinned for ${RUNNER_OS}/${RUNNER_ARCH}"
+              exit 1 ;;
+          esac
           archive="$RUNNER_TEMP/spock.tar.gz"
           curl -fsSL --retry 3 -o "$archive" \
-            "https://github.com/leostera/spock/releases/download/v${SPOCK_VERSION}/spock-x86_64-unknown-linux-musl.tar.gz"
-          echo "${SPOCK_SHA256}  ${archive}" | sha256sum --check --strict
+            "https://github.com/leostera/spock/releases/download/v${SPOCK_VERSION}/spock-${target}.tar.gz"
+          echo "${sha256}  ${archive}" | shasum -a 256 --check --strict
           mkdir -p "$RUNNER_TEMP/spock"
           tar -xzf "$archive" -C "$RUNNER_TEMP/spock" spock
           echo "$RUNNER_TEMP/spock" >> "$GITHUB_PATH"
