@@ -1,5 +1,5 @@
-"""A damaged store raises a JarliftError, never another exception (docs/api.md: every error is a
-JarliftError; ValueError and TypeError are for bad arguments only).
+"""A damaged store raises a JarliftError, never another exception (docs/api.md: a failed read raises
+a JarliftError; ValueError and TypeError are for bad arguments).
 
 Each row is on the domain, so SQL selects it, and each cell holds whatever SQLite can store:
 NULL, an integer, a float, text, invalid UTF-8 stored as text, or a blob.

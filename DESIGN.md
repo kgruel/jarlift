@@ -11,7 +11,7 @@ Each guarantee names the tests that hold it.
 1. **One domain.** `read` needs a `domain` of two or more labels. A jar holds that domain and its
    subdomains, and nothing else. Rows outside the selection are never decrypted. (`test_jar.py`,
    `test_chromium.py`, `test_safari_and_platforms.py`)
-2. **No partial jar.** When a selected Chromium value does not decrypt, or the value, name, host or
+2. **No partial jar.** When a selected Chromium value does not decrypt, or the value, name, host, or
    path of a selected row is not UTF-8, `read` raises `Undecryptable` with the cookie names. A
    selected row with NULL or a number where a cookie holds text, or text where it holds a number,
    raises `StoreUnreadable`. Safari is stricter, as described under "Safari". (`test_chromium.py`
@@ -19,10 +19,10 @@ Each guarantee names the tests that hold it.
 3. **Fresh cookies.** A cookie written after the browser's last WAL checkpoint is read.
    (`test_chromium.py`, `test_firefox.py`, the machines in `test_store_machine.py`)
 4. **Private files.** jarlift creates files only through `_files.py`: 0600 files with `O_CREAT`,
-   `O_EXCL` and `O_NOFOLLOW`, inside a 0700 `mkdtemp` directory, whatever the umask. Each directory
-   is removed on exit, also by an exception. (`test_netscape.py` J3,
-   `test_chromium.py`, and the writers ratchet in `test_ratchets.py`)
-5. **No secret in text.** No `repr`, `str` or exception text holds a cookie value. Exceptions from a
+   `O_EXCL`, and `O_NOFOLLOW`, inside a 0700 `mkdtemp` directory, whatever the umask. Each directory
+   is removed on exit, also after an exception. (`test_netscape.py` J3, `test_chromium.py`, and the
+   writers ratchet in `test_ratchets.py`)
+5. **No secret in text.** No `repr`, `str`, or exception text holds a cookie value. Exceptions from a
    keyring or a parser are raised `from None`, so a traceback does not show them. (`test_hygiene.py`,
    `test_jar.py`)
 6. **The store stays in the profile.** jarlift opens a store without following a symlink, refuses a
@@ -34,14 +34,16 @@ Each guarantee names the tests that hold it.
    cookies on Linux, never calls the keyring. On macOS only a selected v10 cookie asks the Keychain,
    once per read. (`test_chromium.py`)
 
-## Files, keys and logging
+## Files, keys, and logging
 
-- jarlift keeps cookies in memory. It has no cache and no save function.
-- The only files it writes are the store snapshot, removed before `read` returns, and the
-  `netscape_file`, removed when its `with` block exits.
-- On macOS, Chromium's key comes from the browser's "Safe Storage" Keychain item, which can prompt the
-  first time. On Linux, the v11 key comes from the Secret Service or KWallet.
-- yt-dlp gets a logger that discards everything, because its debug lines can hold raw file bytes.
+jarlift keeps cookies in memory. It has no cache and no save function. The only files it writes are
+the store snapshot, removed before `read` returns, and the `netscape_file`, removed when its `with`
+block exits.
+
+On macOS, Chromium's key comes from the browser's "Safe Storage" Keychain item. macOS can show a
+prompt for that item the first time jarlift reads it. On Linux, the v11 key comes from the Secret Service or KWallet.
+
+yt-dlp gets a logger that discards everything, because its debug lines can hold raw file bytes.
 
 ## How a read works
 
@@ -49,8 +51,9 @@ Each guarantee names the tests that hold it.
 2. Find the store. Chromium uses `Default` unless you name a profile. Firefox uses the only profile
    with a `cookies.sqlite` and raises `AmbiguousProfile` when there are several. jarlift does not
    take the most recently written store, as yt-dlp does, because that can switch accounts between runs.
-3. Copy the database and its `-wal` file into a new 0700 directory. Compare each file's inode, size
-   and modification time before and after the copy. If either changed, copy again, up to three times.
+3. Copy the database and its `-wal` file into a new 0700 directory. Compare each file's inode, size,
+   and modification time before and after the copy. If either changed, copy again. After three
+   copies that all changed, raise `StoreBusy`.
 4. Open the copy. SQLite replays the WAL. Select the domain's rows in SQL, then check each host again
    in Python. Remove the copy.
 5. Decrypt the selected Chromium values. Build the `Jar`.
@@ -80,7 +83,7 @@ run during design opened a copy beside a random `-shm` and read the WAL rows cor
 ## Partitioned and container cookies
 
 Chromium rows with a `top_frame_site_key`, and Firefox rows with any `originAttributes`, are left
-out. Those are partitioned third-party cookies, container cookies and first-party-isolated cookies.
+out. Those are partitioned third-party cookies, container cookies, and first-party-isolated cookies.
 A first-party request does not send them, and including them would give one name two values.
 
 ## Safari
@@ -92,7 +95,7 @@ that might be complete. The alternative returns a partial jar without knowing it
 
 ## The yt-dlp pin
 
-jarlift reads private parts of `yt_dlp.cookies`: the browser path tables, the decryptor classes and
+jarlift reads private parts of `yt_dlp.cookies`: the browser path tables, the decryptor classes, and
 their derived-key attributes. yt-dlp is pinned to one release in `pyproject.toml`.
 `test_ratchets.py` lists every yt-dlp name and attribute jarlift reads.
 `test_ytdlp_contract.py` checks them against the installed release, and runs J4: yt-dlp's Linux
@@ -113,7 +116,15 @@ The pin has a cost. An application that also uses yt-dlp for downloads must use 
 
 ## Not in v0.1
 
-A disk cache or a save function; any network request, validation or refresh; driving or attaching
-to a browser; a read without a domain, or across profiles; Windows; another user's profile; a
-container or partitioned cookie; a choice of Linux keyring backend (yt-dlp picks from the desktop
-environment); Arc and other Chromium browsers that yt-dlp does not list; a logger.
+jarlift v0.1 does not have these:
+
+- A disk cache or a save function.
+- Any network request, validation, or refresh.
+- Driving or attaching to a browser.
+- A read without a domain, or across profiles.
+- Windows.
+- Another user's profile.
+- A container or partitioned cookie.
+- A choice of Linux keyring backend. yt-dlp picks one from the desktop environment.
+- Arc and other Chromium browsers that yt-dlp does not list.
+- A logger.

@@ -40,4 +40,5 @@ with jarlift.netscape_file(jar) as path:     # for a tool that takes a cookie fi
 ```bash
 ./dev setup    # .venv on Python 3.12 with the dev tools
 ./dev check    # lint, then test
+./dev          # list every command
 ```
