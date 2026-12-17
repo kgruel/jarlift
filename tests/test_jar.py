@@ -182,6 +182,13 @@ def test_a_cookie_refuses_a_forbidden_character(field: str, bad: str) -> None:
     assert LEAK_MARKER not in str(raised.value)
 
 
+def test_utf8_cannot_write_a_lone_surrogate_and_its_error_holds_the_whole_text() -> None:
+    file_text = f"sid\t{LEAK_MARKER}a\ntok\tb\ud800\n"
+    with pytest.raises(UnicodeEncodeError) as raised:
+        file_text.encode("utf-8")
+    assert LEAK_MARKER in str(raised.value.args)
+
+
 def test_a_domain_is_at_most_253_characters() -> None:  # RFC 1035 section 2.3.4
     longest = "a" * 61 + ("." + "a" * 63) * 3
     assert len(longest) == 253
