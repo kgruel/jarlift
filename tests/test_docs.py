@@ -160,9 +160,9 @@ def _python_fences(text: str) -> list[tuple[int, str, str]]:
     language), and its code."""
     found = []
     for line, info, code in _fences(text):
-        language, _, mark = info.partition(" ")
+        language, *mark = info.split(maxsplit=1) or [""]
         if language.lower() in _PYTHON:
-            found.append((line, mark.strip(), code))
+            found.append((line, "".join(mark), code))
     return found
 
 
@@ -209,6 +209,7 @@ def test_outside_fences_blanks_the_fence_lines_and_nothing_after() -> None:
 
 def test_a_tab_ends_the_fence_language() -> None:
     assert _python_fences("```python\trunnable\nx = 1\n```\n") == [(2, "runnable", "x = 1\n")]
+    assert _python_fences("```\nx = 1\n```\n") == []
 
 
 @pytest.mark.parametrize("doc", SAMPLED)
