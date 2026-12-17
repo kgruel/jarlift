@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# DESC: Lint, then the test suite
+# DESC: Lint without edits, then the test suite (the gate; CI runs exactly this)
 source "$(dirname "$0")/lib/dev.sh"
 
 main() {

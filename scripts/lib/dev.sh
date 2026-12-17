@@ -15,6 +15,8 @@ ok()   { echo -e "${GREEN}ok${NC}"; }
 fail() { echo -e "${RED}failed${NC}"; }
 step() { printf "%s... " "$1"; }
 
+# CI sets UV_PYTHON to the matrix cell's Python (setup-uv's python-version). Locally it is unset,
+# so 3.12 runs. No --no-sync: a fresh CI checkout has no environment until uv run makes one.
 run_uv() {
-    uv run --no-sync "$@"
+    uv run --python "${UV_PYTHON:-3.12}" "$@"
 }
