@@ -16,7 +16,7 @@ uv add jarlift
 
 ## Use
 
-```python
+```python not-runnable: it reads a real Chrome profile and runs yt-dlp
 import subprocess
 
 import jarlift
