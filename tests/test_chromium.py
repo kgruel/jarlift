@@ -258,6 +258,35 @@ def test_macos_never_asks_the_keychain_without_a_v10_cookie(tmp_path: Path, keyc
     assert keychain == []
 
 
+def test_macos_without_a_keychain_password_is_keyring_denied(
+    tmp_path: Path, keychain: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(yt_dlp.cookies, "_get_mac_keyring_password", lambda keyring_name, logger: None)
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1", scheme=Scheme.MAC_V10)])
+    try:
+        with pytest.raises(KeyringDenied):
+            read("chromium", domain=DOMAIN, profile=store.profile)
+    finally:
+        store.close()
+
+
+def test_macos_unprefixed_value_that_is_not_utf8_is_undecryptable(tmp_path: Path, keychain: list[str]) -> None:
+    store = ChromiumStore(tmp_path / "Default")
+    store.conn.execute(
+        "INSERT INTO cookies (creation_utc, host_key, name, value, encrypted_value, path, expires_utc, is_secure)"
+        " VALUES (1, ?, 'sid', '', ?, '/', 0, 0)",
+        (DOMAIN, b"\xff" + LEAK_MARKER.encode()),
+    )
+    try:
+        with pytest.raises(Undecryptable) as raised:
+            read("chromium", domain=DOMAIN, profile=store.profile)
+    finally:
+        store.close()
+    assert raised.value.names == ("sid",)
+    assert LEAK_MARKER not in str(raised.value)
+    assert keychain == []
+
+
 def test_a_control_character_in_a_value_is_refused_without_the_value(tmp_path: Path) -> None:
     store = ChromiumStore(tmp_path / "Default").put_all(
         [Row(DOMAIN, "sid", LEAK_MARKER + "a\nb", scheme=Scheme.IN_VALUE_COLUMN)]
