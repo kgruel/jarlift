@@ -77,6 +77,20 @@ def test_a_host_is_selected_whatever_its_case(host: str) -> None:
     ]
 
 
+def test_an_underscore_in_the_domain_is_not_a_like_wildcard(tmp_path: Path) -> None:
+    store = FirefoxStore(tmp_path / "abcd.default").put_all(
+        [Row("my_site.com", "sid", "1", scheme=Scheme.IN_VALUE_COLUMN)]
+    )
+    store.conn.execute(
+        "INSERT INTO moz_cookies (originAttributes, name, value, host, path, expiry, isSecure)"
+        " VALUES ('', NULL, 'x', 'sub.myXsite.com', '/', 0, 0)"
+    )
+    try:
+        assert dict(read("firefox", domain="my_site.com", profile=store.profile)) == {"sid": "1"}
+    finally:
+        store.close()
+
+
 def test_a_cookie_refreshed_after_the_last_checkpoint_is_seen(tmp_path: Path) -> None:
     store = FirefoxStore(tmp_path / "abcd.default").put_all(
         [Row("." + DOMAIN, "sid", "old", scheme=Scheme.IN_VALUE_COLUMN)]
