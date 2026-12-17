@@ -202,6 +202,15 @@ def test_the_fence_reader_finds_indented_tilde_and_long_fences() -> None:
     assert _outside_fences(text).splitlines()[3] == ""
 
 
+def test_outside_fences_blanks_the_fence_lines_and_nothing_after() -> None:
+    text = "```\n```\nafter empty\n```\nx\n```\nafter one line\n"
+    assert _outside_fences(text).splitlines() == ["", "", "after empty", "", "", "", "after one line"]
+
+
+def test_a_tab_ends_the_fence_language() -> None:
+    assert _python_fences("```python\trunnable\nx = 1\n```\n") == [(2, "runnable", "x = 1\n")]
+
+
 @pytest.mark.parametrize("doc", SAMPLED)
 def test_every_python_fence_is_marked(doc: str) -> None:
     fences = _python_fences(_read(ROOT, doc))
