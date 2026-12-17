@@ -182,6 +182,14 @@ def test_a_cookie_refuses_a_forbidden_character(field: str, bad: str) -> None:
     assert LEAK_MARKER not in str(raised.value)
 
 
+def test_a_domain_is_at_most_253_characters() -> None:  # RFC 1035 section 2.3.4
+    longest = "a" * 61 + ("." + "a" * 63) * 3
+    assert len(longest) == 253
+    assert Jar([], domain=longest, browser="test", store=None).domain == longest
+    with pytest.raises(ValueError):
+        Jar([], domain="a" + longest, browser="test", store=None)
+
+
 def test_domains_are_lower_case_without_a_leading_dot() -> None:
     jar = Jar([], domain=".Example.COM", browser="test", store=None)
     assert jar.domain == "example.com"
