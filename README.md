@@ -31,9 +31,9 @@ with jarlift.netscape_file(jar) as path:     # for a tool that takes a cookie fi
 
 ## Documents
 
-- [docs/api.md](docs/api.md): every public name, the supported browsers, and the error kinds.
-- [DESIGN.md](DESIGN.md): the guarantees, how a read works, and what jarlift does not do.
-- [CHANGELOG.md](CHANGELOG.md): what changed in each release.
+- [docs/api.md](https://github.com/kgruel/jarlift/blob/v0.1.0/docs/api.md): every public name, the supported browsers, and the error kinds.
+- [DESIGN.md](https://github.com/kgruel/jarlift/blob/v0.1.0/DESIGN.md): the guarantees, how a read works, and what jarlift does not do.
+- [CHANGELOG.md](https://github.com/kgruel/jarlift/blob/v0.1.0/CHANGELOG.md): what changed in each release.
 
 ## Development
 
