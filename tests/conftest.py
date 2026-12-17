@@ -1,7 +1,3 @@
-"""Every test runs in a sandbox: a temporary HOME and XDG_CONFIG_HOME, sys.platform reading
-"linux", and an OS keyring that fails the test if it is reached. No test reads a real profile,
-the real Keychain or the real Secret Service."""
-
 from __future__ import annotations
 
 import signal
@@ -33,14 +29,12 @@ def sandbox(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.Monkey
 
 
 @pytest.fixture
-def keyring(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
-    """Make the Linux keyring answer with `answer`: a password, None, or an exception to raise."""
-
-    def answer_with(answer: object) -> None:
+def keyring(monkeypatch: pytest.MonkeyPatch) -> Callable[[bytes | BaseException | None], None]:
+    def answer_with(answer: bytes | BaseException | None) -> None:
         def password(*args: object, **kwargs: object) -> bytes | None:
             if isinstance(answer, BaseException):
                 raise answer
-            return answer  # ty: ignore[invalid-explicit-return]
+            return answer
 
         monkeypatch.setattr(yt_dlp.cookies, "_get_linux_keyring_password", password)
 
@@ -49,8 +43,6 @@ def keyring(monkeypatch: pytest.MonkeyPatch) -> Callable[[object], None]:
 
 @pytest.fixture
 def no_hang() -> Generator[None]:
-    """Fail the test, instead of hanging the run, when it blocks for 5 seconds."""
-
     def hung(signum: int, frame: object) -> None:
         raise TimeoutError("the test blocked for 5 seconds")
 

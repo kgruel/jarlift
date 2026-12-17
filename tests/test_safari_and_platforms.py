@@ -1,24 +1,23 @@
-"""Safari's binary store (parsed by yt-dlp), and the platform and argument refusals."""
-
 from __future__ import annotations
 
 import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from stores import Row, binarycookies
-from strategies import DOMAIN, SECRET
+from strategies import DOMAIN, LEAK_MARKER
 
-from jarlift import FullDiskAccessDenied, PermissionDenied, Undecryptable, Unsupported, read
+from jarlift import Browser, FullDiskAccessDenied, PermissionDenied, Undecryptable, Unsupported, read
 
 ROWS = [
-    Row("." + DOMAIN, "sid", SECRET + "a", secure=True, expires=2_000_000_000),
-    Row("www." + DOMAIN, "tok", SECRET + "b", path="/a"),
-    Row(".example.org", "other", SECRET + "c"),
+    Row("." + DOMAIN, "sid", LEAK_MARKER + "a", secure=True, expires=2_000_000_000),
+    Row("www." + DOMAIN, "tok", LEAK_MARKER + "b", path="/a"),
+    Row(".example.org", "other", LEAK_MARKER + "c"),
 ]
 
 
@@ -37,7 +36,7 @@ def _write(path: Path, data: bytes) -> Path:
 def test_safari_reads_the_domain(macos: None, tmp_path: Path) -> None:
     path = _write(tmp_path / "Cookies.binarycookies", binarycookies(ROWS))
     jar = read("safari", domain=DOMAIN, profile=path)
-    assert dict(jar) == {"sid": SECRET + "a", "tok": SECRET + "b"}
+    assert dict(jar) == {"sid": LEAK_MARKER + "a", "tok": LEAK_MARKER + "b"}
     sid = jar.cookies()[0]
     assert (sid.domain, sid.host_only, sid.secure, sid.expires) == (DOMAIN, False, True, 2_000_000_000)
 
@@ -77,11 +76,13 @@ def test_safari_without_full_disk_access_is_a_typed_error(macos: None, tmp_path:
 
 
 def test_a_safari_record_that_does_not_decode_refuses_the_jar(macos: None, tmp_path: Path) -> None:
-    """yt-dlp skips such a record with a warning and cannot say which domain it was for."""
-    path = _write(tmp_path / "Cookies.binarycookies", binarycookies(ROWS, raw={2: b"\xff\xfe" + SECRET.encode()}))
+    path = _write(
+        tmp_path / "Cookies.binarycookies",
+        binarycookies(ROWS, value_bytes_by_row={2: b"\xff\xfe" + LEAK_MARKER.encode()}),
+    )
     with pytest.raises(Undecryptable) as raised:
         read("safari", domain=DOMAIN, profile=path)
-    assert SECRET not in str(raised.value)
+    assert LEAK_MARKER not in str(raised.value)
 
 
 def test_safari_is_macos_only(tmp_path: Path) -> None:
@@ -91,15 +92,16 @@ def test_safari_is_macos_only(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("platform", ["win32", "cygwin", "freebsd14", "emscripten"])
 @pytest.mark.parametrize("browser", ["chrome", "firefox", "safari", "edge"])
-def test_other_platforms_are_unsupported(monkeypatch: pytest.MonkeyPatch, platform: str, browser: str) -> None:
+def test_other_platforms_are_unsupported(monkeypatch: pytest.MonkeyPatch, platform: str, browser: Browser) -> None:
     monkeypatch.setattr(sys, "platform", platform)
     with pytest.raises(Unsupported):
-        read(browser, domain=DOMAIN)  # ty: ignore[invalid-argument-type]
+        read(browser, domain=DOMAIN)
 
 
 def test_an_unknown_browser_is_unsupported() -> None:
+    unknown: Any = "netscape"
     with pytest.raises(Unsupported):
-        read("netscape", domain=DOMAIN)  # ty: ignore[invalid-argument-type]
+        read(unknown, domain=DOMAIN)
 
 
 @pytest.mark.parametrize("domain", ["", "com", "*", ".", "*.example.com"])

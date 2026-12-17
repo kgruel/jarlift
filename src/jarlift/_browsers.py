@@ -1,10 +1,3 @@
-"""Find a browser's cookie store, and read the selected rows from it.
-
-Chromium and Firefox: a WAL-aware snapshot of the SQLite store (`_store.py`), rows selected in
-SQL by host and checked again here. Chromium values are decrypted here with keys from yt-dlp.
-Safari: yt-dlp parses the binary file, and the domain is selected here.
-"""
-
 from __future__ import annotations
 
 import errno
@@ -13,6 +6,7 @@ import os
 import sqlite3
 import sys
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
 
@@ -45,6 +39,7 @@ Profile = str | PathLike[str] | None
 
 PLATFORMS = ("darwin", "linux")
 WINDOWS_EPOCH_OFFSET = 11644473600  # seconds from 1601-01-01, Chromium's epoch, to 1970-01-01
+HOST_KEY_HASH_META_VERSION = 24
 SAFARI_STORES = (
     "~/Library/Cookies/Cookies.binarycookies",
     "~/Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
@@ -58,9 +53,6 @@ def check_platform(browser: str) -> None:
         raise Unsupported(f"unknown browser {browser!r}; jarlift reads {', '.join(sorted(SUPPORTED_BROWSERS))}")
     if browser == "safari" and sys.platform != "darwin":
         raise Unsupported("Safari is read on macOS only")
-
-
-# Finding the store
 
 
 def _exists(path: Path) -> bool:
@@ -91,10 +83,8 @@ def _name(profile: str) -> str:
     return profile
 
 
-def _inside(profile_dir: Path, relative: str) -> Path | None:
-    """`profile_dir / relative` when it exists. No part of it below `profile_dir` may be a
-    symlink, so a store cannot lead out of the profile directory."""
-    candidate = profile_dir / relative
+def _find_refusing_symlinks(profile_dir: Path, relative: str) -> Path | None:
+    candidate = profile_dir.resolve() / relative
     if not _exists(candidate):
         return None
     if os.path.realpath(candidate) != str(candidate):
@@ -115,9 +105,8 @@ def chromium_store(browser: str, profile: Profile) -> tuple[Path, ChromiumLayout
         directory = root / _name(str(profile))
     if not _is_dir(directory):
         raise NoStore(f"no {browser} profile at {directory}")
-    real = directory.resolve()
     for relative in ("Network/Cookies", "Cookies"):
-        db = _inside(real, relative)
+        db = _find_refusing_symlinks(directory, relative)
         if db is not None:
             return db, layout
     raise NoStore(f"no cookie database in the {browser} profile at {directory}")
@@ -147,7 +136,7 @@ def firefox_store(profile: Profile) -> Path:
     found: dict[Path, Path] = {}
     for directory in _firefox_profiles(profile):
         if _is_dir(directory):
-            db = _inside(directory.resolve(), "cookies.sqlite")
+            db = _find_refusing_symlinks(directory, "cookies.sqlite")
             if db is not None:
                 found.setdefault(db, directory)
     if not found:
@@ -173,17 +162,21 @@ def safari_store(profile: Profile) -> Path:
     raise NoStore("no Safari cookie store in ~/Library")
 
 
-# Reading the rows
+@dataclass(frozen=True)
+class _CaseInsensitiveHosts:
+    domain: str
 
+    def where(self, column: str) -> str:
+        return f"({column} COLLATE NOCASE IN (?, ?) OR {column} LIKE ? ESCAPE '\\')"
 
-def _like(domain: str) -> str:
-    """The LIKE pattern for the subdomains of `domain`. LIKE ignores ASCII case, and the exact
-    matches beside it use NOCASE, so the SQL selects every row that `_host` then lower-cases."""
-    return "%." + domain.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    @property
+    def params(self) -> tuple[str, str, str]:
+        escaped = self.domain.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        return (self.domain, "." + self.domain, "%." + escaped)
 
-
-def _host(raw: bytes) -> str:
-    return raw.decode("utf-8", "replace").removeprefix(".").lower()
+    @staticmethod
+    def host(raw: bytes) -> str:
+        return raw.decode("utf-8", "replace").removeprefix(".").lower()
 
 
 def _cookie(name: str, value: str, host_key: str, path: str, secure: bool, expires: int | None) -> Cookie:
@@ -223,7 +216,6 @@ def _text(raw: bytes) -> str | None:
 
 
 def _texts(*raws: bytes) -> list[str] | None:
-    """Each of `raws` as UTF-8, or None when any is not."""
     texts = []
     for raw in raws:
         text = _text(raw)
@@ -233,15 +225,11 @@ def _texts(*raws: bytes) -> list[str] | None:
     return texts
 
 
-# The connection returns TEXT and BLOB cells as bytes. A browser writes no NULL or number where a
-# cookie holds text, and no text where it holds a number: such a row is not one jarlift can read.
-
-
 def _sql_type(cell: object) -> str:
     return {bytes: "text", int: "an integer", float: "a float"}.get(type(cell), "NULL")
 
 
-def _blob(cell: object, column: str, db: Path) -> bytes:
+def _text_cell(cell: object, column: str, db: Path) -> bytes:
     if not isinstance(cell, bytes):
         raise StoreUnreadable(f"{db} has a cookie row whose {column} is {_sql_type(cell)}, not text")
     return cell
@@ -262,15 +250,13 @@ def _meta_version(cell: object, db: Path) -> int:
 
 
 def decrypt(encrypted: bytes, host_key: bytes, meta_version: int, keys: ChromiumKeys) -> str | None:
-    """Decrypt a Chromium value, or return None. Each key is accepted only when the PKCS#7 padding
-    is valid, the domain hash matches (meta version 24 and later) and the text is UTF-8."""
     version, body = encrypted[:3], encrypted[3:]
-    candidates = keys.for_version(version)
-    if candidates is None:
+    if keys.stores_plaintext(version):
         try:
             return encrypted.decode()
         except UnicodeDecodeError:
             return None
+    candidates = keys.candidates(version)
     if not body or len(body) % 16:
         return None
     for key in candidates:
@@ -279,7 +265,7 @@ def decrypt(encrypted: bytes, host_key: bytes, meta_version: int, keys: Chromium
         if not 1 <= pad <= 16 or plain[-pad:] != bytes([pad]) * pad:
             continue
         plain = plain[:-pad]
-        if meta_version >= 24:
+        if meta_version >= HOST_KEY_HASH_META_VERSION:
             if plain[:32] != hashlib.sha256(host_key).digest():
                 continue
             plain = plain[32:]
@@ -300,24 +286,25 @@ def read_chromium(browser: str, db: Path, layout: ChromiumLayout, domain: str, p
         secure = "is_secure" if "is_secure" in columns else "secure"
         order = "creation_utc" if "creation_utc" in columns else "rowid"
         unpartitioned = "AND top_frame_site_key = ''" if "top_frame_site_key" in columns else ""
+        hosts = _CaseInsensitiveHosts(domain)
         rows = connection.execute(
             f"SELECT host_key, name, value, encrypted_value, path, expires_utc, {secure} FROM cookies"
-            f" WHERE (host_key COLLATE NOCASE IN (?, ?) OR host_key LIKE ? ESCAPE '\\') {unpartitioned}"
+            f" WHERE {hosts.where('host_key')} {unpartitioned}"
             f" ORDER BY {order}",
-            (domain, "." + domain, _like(domain)),
+            hosts.params,
         ).fetchall()
     meta_version = _meta_version(meta[0], db)
     keys: ChromiumKeys | None = None
     found, failed = [], []
     for row in rows:
-        host_key, raw_name = _blob(row[0], "host_key", db), _blob(row[1], "name", db)
+        host_key, raw_name = _text_cell(row[0], "host_key", db), _text_cell(row[1], "name", db)
         name = raw_name.decode("utf-8", "replace")
-        if not picks(_host(host_key), name):
+        if not picks(hosts.host(host_key), name):
             continue
         value, encrypted, raw_path = (
-            _blob(row[2], "value", db),
-            _blob(row[3], "encrypted_value", db),
-            _blob(row[4], "path", db),
+            _text_cell(row[2], "value", db),
+            _text_cell(row[3], "encrypted_value", db),
+            _text_cell(row[4], "path", db),
         )
         expires_utc = _integer(row[5], "expires_utc", db, null=True)
         is_secure = _integer(row[6], secure, db, null=False)
@@ -346,19 +333,20 @@ def read_firefox(db: Path, domain: str, picks: Picks) -> list[Cookie]:
         if not {"host", "name", "value", "path", "expiry", "isSecure", "originAttributes"} <= columns:
             raise StoreUnreadable(f"{db} is not a Firefox cookie database")
         order = "creationTime" if "creationTime" in columns else "id"
+        hosts = _CaseInsensitiveHosts(domain)
         rows = connection.execute(
             "SELECT host, name, value, path, expiry, isSecure FROM moz_cookies"
-            " WHERE originAttributes = '' AND (host COLLATE NOCASE IN (?, ?) OR host LIKE ? ESCAPE '\\')"
+            f" WHERE originAttributes = '' AND {hosts.where('host')}"
             f" ORDER BY {order}",
-            (domain, "." + domain, _like(domain)),
+            hosts.params,
         ).fetchall()
     found, failed = [], []
     for row in rows:
-        host, raw_name = _blob(row[0], "host", db), _blob(row[1], "name", db)
+        host, raw_name = _text_cell(row[0], "host", db), _text_cell(row[1], "name", db)
         name = raw_name.decode("utf-8", "replace")
-        if not picks(_host(host), name):
+        if not picks(hosts.host(host), name):
             continue
-        value, raw_path = _blob(row[2], "value", db), _blob(row[3], "path", db)
+        value, raw_path = _text_cell(row[2], "value", db), _text_cell(row[3], "path", db)
         expiry = _integer(row[4], "expiry", db, null=True)
         is_secure = _integer(row[5], "isSecure", db, null=False)
         fields = _texts(raw_name, value, host, raw_path)
@@ -376,14 +364,14 @@ def read_safari(path: Path, domain: str, picks: Picks) -> list[Cookie]:
         fd, _ = open_owned(path)
     except PermissionDenied:
         raise FullDiskAccessDenied(f"macOS refused to open {path}; grant Full Disk Access") from None
-    records, skipped = parse_safari(read_all(fd))
-    if skipped:
+    parsed = parse_safari(read_all(fd))
+    if parsed.skipped_records:
         raise Undecryptable(
-            f"{skipped} Safari cookie record(s) are not UTF-8, and jarlift cannot tell whether they are for {domain}"
+            f"{parsed.skipped_records} Safari cookie record(s) are not UTF-8, and jarlift cannot tell whether they are for {domain}"
         )
     return [
         _cookie(r.name, r.value, r.domain, r.path, r.secure, r.expires)
-        for r in records
+        for r in parsed.records
         if picks(r.domain.removeprefix(".").lower(), r.name)
     ]
 
@@ -391,7 +379,7 @@ def read_safari(path: Path, domain: str, picks: Picks) -> list[Cookie]:
 def read_store(browser: str, profile: Profile, domain: str, picks: Picks) -> tuple[list[Cookie], Path]:
     try:
         return _read_store(browser, profile, domain, picks)
-    except PermissionError as error:  # a refusal not met above still leaves as a typed error
+    except PermissionError as error:
         raise PermissionDenied(f"the operating system refused access to {error.filename}") from None
 
 

@@ -1,8 +1,3 @@
-"""Structural ratchets over src/jarlift. Each allowlist names exactly what the source does today.
-
-Removing a use shrinks its allowlist. Adding one means adding it here, in the same reviewed change.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -12,12 +7,9 @@ from pathlib import Path
 SRC = Path(__file__).parent.parent / "src" / "jarlift"
 MODULES = {p.name: ast.parse(p.read_text(), str(p)) for p in sorted(SRC.glob("*.py"))}
 
-# Third-party imports, by module. yt-dlp is read through one module only.
 THIRD_PARTY: dict[str, set[str]] = {"_ytdlp.py": {"yt_dlp"}}
 
-# Never imported anywhere in src: no network, no process, no browser driving, no logging, no
-# serialisation of a jar, and no other cookie reader.
-NEVER = {
+FORBIDDEN_IMPORTS = {
     "asyncio",
     "browser_cookie3",
     "ftplib",
@@ -42,7 +34,6 @@ NEVER = {
     "websocket",
 }
 
-# The names jarlift reads from yt-dlp. tests/test_ytdlp_contract.py checks each against the pin.
 YTDLP_SURFACE = {
     "yt_dlp.aes.aes_cbc_decrypt_bytes",
     "yt_dlp.cookies.CHROMIUM_BASED_BROWSERS",
@@ -55,16 +46,14 @@ YTDLP_SURFACE = {
     "yt_dlp.cookies.get_cookie_decryptor",
     "yt_dlp.cookies.parse_safari_cookies",
 }
-# Private attributes read from yt-dlp objects (the decryptors' derived keys).
 YTDLP_PRIVATE_ATTRIBUTES = {"_empty_key", "_v10_key", "_v11_key"}
 
-# Functions that open, create or remove files or directories, and the calls they use to do it.
 WRITERS: dict[tuple[str, str], set[str]] = {
     ("_files.py", "create_private"): {"open", "fchmod"},
     ("_files.py", "open_owned"): {"open"},
     ("_files.py", "private_dir"): {"mkdtemp", "chmod"},
     ("_files.py", "remove_dir"): {"rmtree"},
-    ("_store.py", "_take"): {"unlink"},
+    ("_store.py", "_copied_unchanged"): {"unlink"},
     ("_store.py", "copy_file"): {"write"},
 }
 WRITE_CALLS = {
@@ -112,7 +101,7 @@ def test_third_party_imports_are_pinned_per_module() -> None:
 def test_never_imports_network_process_or_logging() -> None:
     for name, module in MODULES.items():
         imports = _imports(module)
-        banned = {i for i in imports if i in NEVER or i.split(".")[0] in NEVER}
+        banned = {i for i in imports if i in FORBIDDEN_IMPORTS or i.split(".")[0] in FORBIDDEN_IMPORTS}
         assert not banned, f"{name} imports {sorted(banned)}"
 
 
@@ -143,7 +132,6 @@ def _ytdlp_names() -> set[str]:
     for node in ast.walk(module):
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
             found.add(f"{aliases[node.value.id]}.{node.attr}")
-    # A module alias is not itself a name read from yt-dlp; its attributes are.
     modules = {q for a, q in aliases.items() if any(f.startswith(q + ".") for f in found)}
     return found - modules
 
@@ -165,6 +153,9 @@ def test_ytdlp_surface_is_pinned() -> None:
     assert _ytdlp_private_attributes() == YTDLP_PRIVATE_ATTRIBUTES
 
 
+OS_ONLY_CALLS = {"write", "replace"}
+
+
 def _calls(fn: ast.AST) -> set[str]:
     called: set[str] = set()
     for node in ast.walk(fn):
@@ -172,10 +163,8 @@ def _calls(fn: ast.AST) -> set[str]:
             continue
         func = node.func
         name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
-        if name == "write" and not (isinstance(func, ast.Attribute) and getattr(func.value, "id", "") == "os"):
-            continue  # str.write on an already opened file is pinned by the open that made it
-        if name == "replace" and not (isinstance(func, ast.Attribute) and getattr(func.value, "id", "") == "os"):
-            continue  # str.replace and dataclasses.replace
+        if name in OS_ONLY_CALLS and not (isinstance(func, ast.Attribute) and getattr(func.value, "id", "") == "os"):
+            continue
         if name in WRITE_CALLS:
             called.add(name)
     return called

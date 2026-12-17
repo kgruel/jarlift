@@ -1,12 +1,4 @@
-"""The one module that imports yt-dlp.
-
-jarlift takes from yt-dlp what it knows about browsers: where each keeps its profiles, how
-Chromium derives its keys from the OS keyring, AES-CBC, and Safari's binary format. Several of
-these names are private, so yt-dlp is pinned to one release. tests/test_ratchets.py lists every
-name read here, and tests/test_ytdlp_contract.py checks them against the pin.
-
-yt-dlp is handed a logger that discards everything: its debug lines can hold raw file bytes.
-"""
+"""yt-dlp is handed a logger that discards everything: its debug lines can hold raw file bytes."""
 
 from __future__ import annotations
 
@@ -25,19 +17,19 @@ SUPPORTED_BROWSERS = frozenset(cookies.SUPPORTED_BROWSERS)
 _IV = b" " * 16
 
 
-class _Logger:
-    """A yt-dlp logger that keeps only the count of warnings."""
-
-    def __init__(self) -> None:
-        self.warnings = 0
-
+class _SilentLogger:
     def debug(self, message: str, only_once: bool = False) -> None:
         pass
 
-    info = error = debug
+    info = error = warning = debug
+
+
+class _SafariSkipCounter(_SilentLogger):
+    def __init__(self) -> None:
+        self.skipped_records = 0
 
     def warning(self, message: str, only_once: bool = False) -> None:
-        self.warnings += 1
+        self.skipped_records += 1
 
 
 @dataclass(frozen=True)
@@ -73,14 +65,13 @@ class ChromiumKeys:
     @functools.cached_property
     def _decryptor(self) -> object:
         return cookies.get_cookie_decryptor(
-            self._browser_dir, self._keyring_name, _Logger(), meta_version=self._meta_version
+            self._browser_dir, self._keyring_name, _SilentLogger(), meta_version=self._meta_version
         )
 
-    def for_version(self, version: bytes) -> tuple[bytes, ...] | None:
-        """The keys to try, in order, for a value with this 3-byte prefix. None means the value
-        is stored as plaintext (macOS, any prefix but v10). An empty tuple means no key fits."""
-        if sys.platform == "darwin" and version != b"v10":
-            return None
+    def stores_plaintext(self, version: bytes) -> bool:
+        return sys.platform == "darwin" and version != b"v10"
+
+    def candidates(self, version: bytes) -> tuple[bytes, ...]:
         decryptor = self._decryptor
         if isinstance(decryptor, cookies.LinuxChromeCookieDecryptor):
             if version == b"v10":
@@ -118,10 +109,6 @@ class SafariRecord:
 
 
 class _InFileOrder:
-    """Takes yt-dlp's parsed cookies in file order. A CookieJar would nest them by domain and
-    path. A later record for the same domain, path and name replaces an earlier one in place, as
-    it does in a CookieJar."""
-
     def __init__(self) -> None:
         self.cookies: dict[tuple[str, str, str], http.cookiejar.Cookie] = {}
 
@@ -129,10 +116,14 @@ class _InFileOrder:
         self.cookies[(cookie.domain, cookie.path, cookie.name)] = cookie
 
 
-def parse_safari(data: bytes) -> tuple[list[SafariRecord], int]:
-    """Parse `Cookies.binarycookies`. Return the records in file order and the number yt-dlp
-    skipped because their text was not UTF-8. A file that does not parse raises StoreUnreadable."""
-    logger = _Logger()
+@dataclass(frozen=True)
+class SafariParse:
+    records: list[SafariRecord]
+    skipped_records: int
+
+
+def parse_safari(data: bytes) -> SafariParse:
+    logger = _SafariSkipCounter()
     found = _InFileOrder()
     try:
         cookies.parse_safari_cookies(data, jar=found, logger=logger)
@@ -141,4 +132,4 @@ def parse_safari(data: bytes) -> tuple[list[SafariRecord], int]:
     records = [
         SafariRecord(c.domain, c.name, c.value or "", c.path, bool(c.secure), c.expires) for c in found.cookies.values()
     ]
-    return records, logger.warnings
+    return SafariParse(records, logger.skipped_records)

@@ -1,5 +1,3 @@
-"""The Jar and its Cookie: one domain's cookies, read-only, with values kept out of every repr."""
-
 from __future__ import annotations
 
 import ipaddress
@@ -13,16 +11,21 @@ from urllib.parse import urlsplit
 from ._errors import AmbiguousCookie
 
 _LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?")
-_BREAKS = re.compile(r"[\t\r\n\x00\ud800-\udfff]")  # and lone surrogates, which UTF-8 cannot encode
+FORBIDDEN_CHARACTERS = "\t\r\n\x00"
+_FORBIDDEN_CHARACTER_OR_LONE_SURROGATE = re.compile(f"[{FORBIDDEN_CHARACTERS}\ud800-\udfff]")
+
+
+def _is_host_name(text: str) -> bool:
+    return len(text) <= 253 and all(_LABEL.fullmatch(label) for label in text.split("."))
+
+
+def _is_top_level_domain(text: str) -> bool:
+    return "." not in text
 
 
 def normalise_domain(domain: str) -> str:
-    """Lower-case `domain` and drop one leading dot. Refuse anything that is not a host name of
-    two or more labels, so that no domain argument can select every cookie of a top-level domain."""
-    text = domain.lower()
-    text = text.removeprefix(".")
-    labels = text.split(".")
-    if len(text) > 253 or len(labels) < 2 or not all(_LABEL.fullmatch(label) for label in labels):
+    text = domain.lower().removeprefix(".")
+    if not _is_host_name(text) or _is_top_level_domain(text):
         raise ValueError(f"domain must be a host name with at least two labels, not {domain!r}")
     return text
 
@@ -36,14 +39,10 @@ def _is_ip_address(host: str) -> bool:
 
 
 def in_domain(host: str, domain: str) -> bool:
-    """True when `host` is `domain` or one of its subdomains. Both are normalised. An IP address
-    has no subdomains and is no one's subdomain: it matches only itself (RFC 6265 section 5.1.3)."""
     return host == domain or (host.endswith("." + domain) and not _is_ip_address(host))
 
 
 def select(domain: str, names: Iterable[str] | None) -> tuple[str, Callable[[str, str], bool]]:
-    """Normalise `domain` and `names`, and return a test of `(host, name)` for the cookies they pick:
-    the domain and its subdomains, and only the given names when `names` is not None."""
     jar_domain = normalise_domain(domain)
     if isinstance(names, str):
         raise TypeError("names must be a collection of cookie names, not one string")
@@ -73,9 +72,9 @@ class Cookie:
 
     def __post_init__(self) -> None:
         for label, text in (("name", self.name), ("path", self.path), ("domain", self.domain)):
-            if _BREAKS.search(text):
+            if _FORBIDDEN_CHARACTER_OR_LONE_SURROGATE.search(text):
                 raise ValueError(f"cookie {self.name!r}: {label} holds a tab, line break, NUL or lone surrogate")
-        if _BREAKS.search(self.value):
+        if _FORBIDDEN_CHARACTER_OR_LONE_SURROGATE.search(self.value):
             raise ValueError(f"cookie {self.name!r}: value holds a tab, line break, NUL or lone surrogate")
         if self.domain != self.domain.lower() or self.domain.startswith(".") or not self.domain:
             raise ValueError(f"cookie {self.name!r}: domain {self.domain!r} must be lower case with no leading dot")

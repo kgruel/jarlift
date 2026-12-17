@@ -1,5 +1,3 @@
-"""Chromium stores, Linux v10 and v11 scheme, built by tests/stores.py."""
-
 from __future__ import annotations
 
 import importlib
@@ -15,8 +13,8 @@ import pytest
 import yt_dlp.cookies
 from hypothesis import given
 from hypothesis import strategies as st
-from stores import MAC_PASSWORD, V11_PASSWORD, ChromiumStore, Row, store_order
-from strategies import DOMAIN, INSIDE, PATHS, SECRET, expiries, mixed_case_hosts, names, secrets
+from stores import MAC_PASSWORD, V11_PASSWORD, ChromiumStore, Row, Scheme, store_order
+from strategies import DOMAIN, INSIDE, LEAK_MARKER, PATHS, expiries, marked_values, mixed_case_hosts, names
 
 import jarlift
 from jarlift import (
@@ -31,16 +29,16 @@ from jarlift import (
 )
 
 OUTSIDE = ["example.org", "notexample.com", "com.example"]
-GOOD = ["plain", "v10", "v11"]
-BAD = ["wrong-key", "v99", "truncated"]
+GOOD = [Scheme.IN_VALUE_COLUMN, Scheme.V10, Scheme.V11]
+BAD = [Scheme.V10_UNDER_WRONG_KEY, Scheme.UNKNOWN_PREFIX, Scheme.V10_PARTIAL_BLOCK]
 
 
-def rows(schemes: list[str], hosts: list[str]) -> st.SearchStrategy[Row]:
+def rows(schemes: list[Scheme], hosts: list[str]) -> st.SearchStrategy[Row]:
     return st.builds(
         Row,
         host_key=st.sampled_from(hosts).flatmap(lambda h: st.sampled_from([h, "." + h])),
         name=names,
-        value=secrets,
+        value=marked_values,
         path=st.sampled_from(PATHS),
         expires=expiries,
         secure=st.booleans(),
@@ -81,8 +79,6 @@ def _in_domain(row: Row) -> bool:
 def test_reads_the_domain_from_the_database_and_its_wal(
     keyring: Callable[[object], None], before: list[Row], after: list[Row], meta_version: int
 ) -> None:
-    """Rows written after the last checkpoint live only in Cookies-wal; they are read too, and the
-    jar keeps the store's creation order."""
     keyring(V11_PASSWORD)
     with tempfile.TemporaryDirectory() as scratch:
         store = ChromiumStore(Path(scratch) / "Default", meta_version=meta_version).put_all(before)
@@ -94,15 +90,13 @@ def test_reads_the_domain_from_the_database_and_its_wal(
         finally:
             store.close()
     assert _got(jar) == expected
-    assert all(SECRET not in text for text in (repr(jar), *map(repr, jar.cookies())))
+    assert all(LEAK_MARKER not in text for text in (repr(jar), *map(repr, jar.cookies())))
 
 
 @given(host=mixed_case_hosts())
 def test_a_host_is_selected_whatever_its_case(host: str) -> None:
-    """The Python check lower-cases the host, so the SQL that selects rows must not miss one
-    that differs only in case."""
     with tempfile.TemporaryDirectory() as scratch:
-        store = ChromiumStore(Path(scratch) / "Default").put_all([Row(host, "sid", "1", scheme="plain")])
+        store = ChromiumStore(Path(scratch) / "Default").put_all([Row(host, "sid", "1", scheme=Scheme.IN_VALUE_COLUMN)])
         try:
             jar = read("chromium", domain=DOMAIN, profile=store.profile)
         finally:
@@ -113,26 +107,25 @@ def test_a_host_is_selected_whatever_its_case(host: str) -> None:
 
 
 def test_a_cookie_refreshed_after_the_last_checkpoint_is_seen(tmp_path: Path) -> None:
-    store = ChromiumStore(tmp_path / "Default").put_all([Row("." + DOMAIN, "sid", SECRET + "old")])
+    store = ChromiumStore(tmp_path / "Default").put_all([Row("." + DOMAIN, "sid", LEAK_MARKER + "old")])
     store.checkpoint()
-    store.put(Row("." + DOMAIN, "sid", SECRET + "fresh"))
+    store.put(Row("." + DOMAIN, "sid", LEAK_MARKER + "fresh"))
     main_only = tmp_path / "main-only"
     shutil.copy(store.db, main_only)
     stale = sqlite3.connect(main_only).execute("SELECT count(*) FROM cookies WHERE value = ''").fetchone()
-    assert stale == (1,)  # the main file alone still holds the old row
+    assert stale == (1,)
     try:
-        assert read("chromium", domain=DOMAIN, profile=store.profile)["sid"] == SECRET + "fresh"
+        assert read("chromium", domain=DOMAIN, profile=store.profile)["sid"] == LEAK_MARKER + "fresh"
     finally:
         store.close()
 
 
 @given(
-    good=st.lists(rows(["plain", "v10"], INSIDE), max_size=5, unique_by=_key),
+    good=st.lists(rows([Scheme.IN_VALUE_COLUMN, Scheme.V10], INSIDE), max_size=5, unique_by=_key),
     bad=rows(BAD, INSIDE),
     meta_version=st.sampled_from([23, 24]),
 )
 def test_an_undecryptable_selected_cookie_refuses_the_jar(good: list[Row], bad: Row, meta_version: int) -> None:
-    """J2. One selected row that does not decrypt raises Undecryptable naming it; no jar is returned."""
     good = [r for r in good if _key(r) != _key(bad)]
     with tempfile.TemporaryDirectory() as scratch:
         store = ChromiumStore(Path(scratch) / "Default", meta_version=meta_version).put_all([*good, bad])
@@ -143,13 +136,14 @@ def test_an_undecryptable_selected_cookie_refuses_the_jar(good: list[Row], bad: 
             store.close()
     assert raised.value.names == (bad.name,)
     assert bad.name in str(raised.value)
-    assert SECRET not in str(raised.value)
+    assert LEAK_MARKER not in str(raised.value)
 
 
-@given(good=st.lists(rows(["plain", "v10"], INSIDE), max_size=5, unique_by=_key), bad=rows(["other-host"], INSIDE))
+@given(
+    good=st.lists(rows([Scheme.IN_VALUE_COLUMN, Scheme.V10], INSIDE), max_size=5, unique_by=_key),
+    bad=rows([Scheme.V10_OTHER_HOSTS_HASH], INSIDE),
+)
 def test_a_value_hashed_for_another_host_refuses_the_jar(good: list[Row], bad: Row) -> None:
-    """J2. From meta version 24, the right key is not enough: the value must carry the SHA-256 of
-    its own row's host_key. Padding and UTF-8 alone would accept this row."""
     good = [r for r in good if _key(r) != _key(bad)]
     with tempfile.TemporaryDirectory() as scratch:
         store = ChromiumStore(Path(scratch) / "Default", meta_version=24).put_all([*good, bad])
@@ -161,9 +155,11 @@ def test_a_value_hashed_for_another_host_refuses_the_jar(good: list[Row], bad: R
     assert raised.value.names == (bad.name,)
 
 
-@given(good=st.lists(rows(["plain", "v10"], INSIDE), max_size=5, unique_by=_key), bad=rows(BAD, OUTSIDE))
+@given(
+    good=st.lists(rows([Scheme.IN_VALUE_COLUMN, Scheme.V10], INSIDE), max_size=5, unique_by=_key),
+    bad=rows(BAD, OUTSIDE),
+)
 def test_an_undecryptable_cookie_on_another_domain_is_ignored(good: list[Row], bad: Row) -> None:
-    """J2. A bad row on another domain is never decrypted."""
     with tempfile.TemporaryDirectory() as scratch:
         store = ChromiumStore(Path(scratch) / "Default").put_all([*good, bad])
         try:
@@ -173,9 +169,11 @@ def test_an_undecryptable_cookie_on_another_domain_is_ignored(good: list[Row], b
     assert sorted(_got(jar), key=repr) == sorted(map(_expected, good), key=repr)
 
 
-@given(good=st.lists(rows(["plain", "v10"], INSIDE), min_size=1, max_size=5, unique_by=_key), bad=rows(BAD, INSIDE))
+@given(
+    good=st.lists(rows([Scheme.IN_VALUE_COLUMN, Scheme.V10], INSIDE), min_size=1, max_size=5, unique_by=_key),
+    bad=rows(BAD, INSIDE),
+)
 def test_an_undecryptable_cookie_not_asked_for_is_ignored(good: list[Row], bad: Row) -> None:
-    """J2. A bad row on the domain whose name is not in `names` is never decrypted."""
     bad = Row(bad.host_key, "unasked~", bad.value, bad.path, bad.expires, bad.secure, bad.scheme)
     with tempfile.TemporaryDirectory() as scratch:
         store = ChromiumStore(Path(scratch) / "Default").put_all([*good, bad])
@@ -188,24 +186,27 @@ def test_an_undecryptable_cookie_not_asked_for_is_ignored(good: list[Row], bad: 
 
 def test_v11_without_a_keyring_key_is_keyring_denied(tmp_path: Path, keyring: Callable[[object], None]) -> None:
     keyring(None)
-    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", SECRET + "x", scheme="v11")])
+    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", LEAK_MARKER + "x", scheme=Scheme.V11)])
     try:
         with pytest.raises(KeyringDenied):
             read("chromium", domain=DOMAIN, profile=store.profile)
-        keyring(RuntimeError(SECRET + "from the keyring"))
+        keyring(RuntimeError(LEAK_MARKER + "from the keyring"))
         with pytest.raises(KeyringDenied) as raised:
             read("chromium", domain=DOMAIN, profile=store.profile)
     finally:
         store.close()
     assert "RuntimeError" in str(raised.value)
-    assert SECRET not in str(raised.value)
+    assert LEAK_MARKER not in str(raised.value)
     assert raised.value.__cause__ is None and raised.value.__suppress_context__
 
 
 def test_v10_cookies_never_ask_the_keyring(tmp_path: Path) -> None:
-    """The sandbox fails any keyring call; a v10 and plaintext store must not make one."""
     store = ChromiumStore(tmp_path / "Default").put_all(
-        [Row(DOMAIN, "a", "1"), Row(DOMAIN, "b", "2", scheme="plain"), Row("other.org", "c", "3", scheme="v11")]
+        [
+            Row(DOMAIN, "a", "1"),
+            Row(DOMAIN, "b", "2", scheme=Scheme.IN_VALUE_COLUMN),
+            Row("other.org", "c", "3", scheme=Scheme.V11),
+        ]
     )
     try:
         assert dict(read("chromium", domain=DOMAIN, profile=store.profile)) == {"a": "1", "b": "2"}
@@ -215,7 +216,6 @@ def test_v10_cookies_never_ask_the_keyring(tmp_path: Path) -> None:
 
 @pytest.fixture
 def keychain(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Run as macOS, with a Keychain that answers MAC_PASSWORD. Returns the items asked for."""
     asked: list[str] = []
 
     def password(keyring_name: str, logger: object) -> bytes:
@@ -231,9 +231,9 @@ def keychain(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_macos_asks_the_keychain_once_for_v10_cookies(tmp_path: Path, keychain: list[str], meta_version: int) -> None:
     store = ChromiumStore(tmp_path / "Default", meta_version=meta_version).put_all(
         [
-            Row(DOMAIN, "a", "1", scheme="mac"),
-            Row(DOMAIN, "b", "2", scheme="mac"),
-            Row(DOMAIN, "c", "3", scheme="legacy"),
+            Row(DOMAIN, "a", "1", scheme=Scheme.MAC_V10),
+            Row(DOMAIN, "b", "2", scheme=Scheme.MAC_V10),
+            Row(DOMAIN, "c", "3", scheme=Scheme.MAC_UNPREFIXED_PLAINTEXT),
         ]
     )
     try:
@@ -244,12 +244,11 @@ def test_macos_asks_the_keychain_once_for_v10_cookies(tmp_path: Path, keychain: 
 
 
 def test_macos_never_asks_the_keychain_without_a_v10_cookie(tmp_path: Path, keychain: list[str]) -> None:
-    """Guarantee 8 on macOS: a value without the v10 prefix is plaintext and needs no key."""
     store = ChromiumStore(tmp_path / "Default").put_all(
         [
-            Row(DOMAIN, "a", "1", scheme="legacy"),
-            Row(DOMAIN, "b", "2", scheme="plain"),
-            Row("other.org", "c", "3", scheme="mac"),
+            Row(DOMAIN, "a", "1", scheme=Scheme.MAC_UNPREFIXED_PLAINTEXT),
+            Row(DOMAIN, "b", "2", scheme=Scheme.IN_VALUE_COLUMN),
+            Row("other.org", "c", "3", scheme=Scheme.MAC_V10),
         ]
     )
     try:
@@ -260,18 +259,19 @@ def test_macos_never_asks_the_keychain_without_a_v10_cookie(tmp_path: Path, keyc
 
 
 def test_a_control_character_in_a_value_is_refused_without_the_value(tmp_path: Path) -> None:
-    store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", SECRET + "a\nb", scheme="plain")])
+    store = ChromiumStore(tmp_path / "Default").put_all(
+        [Row(DOMAIN, "sid", LEAK_MARKER + "a\nb", scheme=Scheme.IN_VALUE_COLUMN)]
+    )
     try:
         with pytest.raises(StoreUnreadable) as raised:
             read("chromium", domain=DOMAIN, profile=store.profile)
     finally:
         store.close()
     assert "sid" in str(raised.value)
-    assert SECRET not in str(raised.value)
+    assert LEAK_MARKER not in str(raised.value)
 
 
 def test_partitioned_cookies_are_left_out(tmp_path: Path) -> None:
-    """A row with a top_frame_site_key is a partitioned third-party cookie: not sent first-party."""
     store = ChromiumStore(tmp_path / "Default")
     store.put(Row(DOMAIN, "sid", "first-party"))
     store.put(Row(DOMAIN, "sid", "partitioned"), top_frame_site_key="https://other.org")
@@ -416,8 +416,6 @@ def test_a_file_that_is_not_a_cookie_database_is_unreadable(tmp_path: Path) -> N
 def test_a_store_that_changes_during_a_copy_is_copied_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, busy: int
 ) -> None:
-    """The browser writes while each of the first `busy` copies is taken. Up to three copies are
-    taken (DESIGN.md), so a read sees the last write after one or two busy copies, and three are busy."""
     _store = importlib.import_module("jarlift._store")
     store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "0")])
     copy = _store.copy_file
@@ -446,7 +444,6 @@ def test_a_store_that_changes_during_a_copy_is_copied_again(
 
 @given(limit=st.integers(min_value=1, max_value=8192))
 def test_a_short_write_still_copies_the_whole_store(monkeypatch: pytest.MonkeyPatch, limit: int) -> None:
-    """POSIX lets os.write write fewer bytes than it was given; the snapshot must still be whole."""
     write = os.write
     with tempfile.TemporaryDirectory() as scratch:
         store = ChromiumStore(Path(scratch) / "Default").put_all([Row(DOMAIN, f"n{i}", "x" * 300) for i in range(20)])
@@ -466,7 +463,7 @@ def test_the_snapshot_is_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     store = ChromiumStore(tmp_path / "Default").put_all(
-        [Row(DOMAIN, "sid", "1"), Row(DOMAIN, "bad", "x", scheme="v99")]
+        [Row(DOMAIN, "sid", "1"), Row(DOMAIN, "bad", "x", scheme=Scheme.UNKNOWN_PREFIX)]
     )
     try:
         with pytest.raises(Undecryptable):

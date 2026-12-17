@@ -1,10 +1,3 @@
-"""A browser that keeps writing while jarlift reads.
-
-The machine drives a live store as a running browser does: sets, overwrites and deletes cookies,
-and checkpoints its WAL now and then. After every step, `read` returns exactly the domain's
-cookies of the model, whether the last write sits in the main file or only in the WAL.
-"""
-
 from __future__ import annotations
 
 import shutil
@@ -14,18 +7,18 @@ from pathlib import Path
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
-from stores import ChromiumStore, FirefoxStore, Row
-from strategies import DOMAIN, PATHS, SECRET
+from stores import ChromiumStore, FirefoxStore, Row, Scheme
+from strategies import DOMAIN, LEAK_MARKER, PATHS
 
-from jarlift import read
+from jarlift import Browser, read
 
 HOSTS = ["example.com", ".example.com", "www.example.com", ".api.example.com", ".example.org", "notexample.com"]
 NAMES = ["sid", "token", "csrf"]
 
 
 class _StoreMachine(RuleBasedStateMachine):
-    browser = ""
-    scheme = "plain"
+    browser: Browser
+    scheme: Scheme = Scheme.IN_VALUE_COLUMN
 
     def __init__(self) -> None:
         super().__init__()
@@ -40,7 +33,7 @@ class _StoreMachine(RuleBasedStateMachine):
     @rule(host=st.sampled_from(HOSTS), name=st.sampled_from(NAMES), path=st.sampled_from(PATHS[:3]))
     def set_cookie(self, host: str, name: str, path: str) -> None:
         self.counter += 1
-        value = f"{SECRET}{self.counter}"
+        value = f"{LEAK_MARKER}{self.counter}"
         self.store.put(Row(host, name, value, path=path, scheme=self.scheme))
         self.model[(host, name, path)] = value
 
@@ -57,7 +50,7 @@ class _StoreMachine(RuleBasedStateMachine):
 
     @invariant()
     def read_sees_every_write(self) -> None:
-        jar = read(self.browser, domain=DOMAIN, profile=self.store.profile)  # ty: ignore[invalid-argument-type]
+        jar = read(self.browser, domain=DOMAIN, profile=self.store.profile)
         got = {(("" if c.host_only else ".") + c.domain, c.name, c.path): c.value for c in jar.cookies()}
         wanted = {
             key: value
@@ -72,15 +65,15 @@ class _StoreMachine(RuleBasedStateMachine):
 
 
 class ChromiumMachine(_StoreMachine):
-    browser = "chromium"
-    scheme = "v10"
+    browser: Browser = "chromium"
+    scheme: Scheme = Scheme.V10
 
     def open(self, profile: Path) -> ChromiumStore:
         return ChromiumStore(profile)
 
 
 class FirefoxMachine(_StoreMachine):
-    browser = "firefox"
+    browser: Browser = "firefox"
 
     def open(self, profile: Path) -> FirefoxStore:
         return FirefoxStore(profile)

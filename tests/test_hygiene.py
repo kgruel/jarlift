@@ -1,5 +1,3 @@
-"""No secret in reprs, logs or exception text, whatever a read meets."""
-
 from __future__ import annotations
 
 import os
@@ -11,19 +9,26 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from stores import V11_PASSWORD, ChromiumStore, FirefoxStore, Row
-from strategies import DOMAIN, PATHS, SECRET, names, secrets
+from stores import V11_PASSWORD, ChromiumStore, FirefoxStore, Row, Scheme
+from strategies import DOMAIN, LEAK_MARKER, PATHS, marked_values, names
 
 from jarlift import JarliftError, read
 
 HOSTS = ["example.com", ".example.com", "www.example.com", ".example.org"]
-SCHEMES = ["plain", "v10", "v11", "wrong-key", "v99", "truncated"]
+SCHEMES = [
+    Scheme.IN_VALUE_COLUMN,
+    Scheme.V10,
+    Scheme.V11,
+    Scheme.V10_UNDER_WRONG_KEY,
+    Scheme.UNKNOWN_PREFIX,
+    Scheme.V10_PARTIAL_BLOCK,
+]
 
 rows = st.builds(
     Row,
     host_key=st.sampled_from(HOSTS),
     name=names,
-    value=st.one_of(secrets, secrets.map(lambda v: v + "\n")),
+    value=st.one_of(marked_values, marked_values.map(lambda v: v + "\n")),
     path=st.sampled_from(PATHS),
     scheme=st.sampled_from(SCHEMES),
 )
@@ -36,7 +41,7 @@ def _shown(error: BaseException) -> str:
 @given(
     store_rows=st.lists(rows, max_size=8, unique_by=lambda r: (r.host_key, r.name, r.path)),
     wanted=st.one_of(st.none(), st.sets(names, min_size=1, max_size=3)),
-    answer=st.sampled_from([V11_PASSWORD, None, RuntimeError(SECRET + "keyring")]),
+    answer=st.sampled_from([V11_PASSWORD, None, RuntimeError(LEAK_MARKER + "keyring")]),
 )
 def test_no_value_leaves_through_a_repr_or_an_error(
     keyring: Callable[[object], None],
@@ -50,7 +55,7 @@ def test_no_value_leaves_through_a_repr_or_an_error(
         try:
             jar = read("chromium", domain=DOMAIN, names=wanted, profile=store.profile)
         except JarliftError as error:
-            assert SECRET not in _shown(error)
+            assert LEAK_MARKER not in _shown(error)
             return
         finally:
             store.close()
@@ -60,7 +65,7 @@ def test_no_value_leaves_through_a_repr_or_an_error(
             jar[name]
         except JarliftError as error:
             shown.append(_shown(error))
-    assert not any(SECRET in text for text in shown)
+    assert not any(LEAK_MARKER in text for text in shown)
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")

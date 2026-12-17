@@ -1,5 +1,3 @@
-"""Typed errors. Their text names cookies, domains, browsers and paths, never a cookie value."""
-
 from __future__ import annotations
 
 from typing import ClassVar

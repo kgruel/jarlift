@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # DESC: Run ruff (lint and format check) and ty
-# Usage: ./dev lint
 source "$(dirname "$0")/lib/dev.sh"
 
 main() {

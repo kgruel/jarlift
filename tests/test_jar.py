@@ -1,11 +1,11 @@
-"""The Jar: a read-only mapping of one domain's cookies, its Cookie header, and masked reprs."""
-
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from strategies import DOMAIN, PATHS, REQUEST_HOSTS, SECRET, cookies, names, secrets
+from strategies import DOMAIN, LEAK_MARKER, PATHS, REQUEST_HOSTS, cookies, marked_values, names
 
 from jarlift import AmbiguousCookie, Cookie, Jar
 
@@ -17,22 +17,20 @@ def _key(c: Cookie) -> tuple[str, str, bool, str]:
 
 
 unique_cookies = st.lists(cookies(), max_size=12, unique_by=_key)
-# Few names, so that one name often sits on two domains or paths.
-few_names = st.lists(cookies(names=st.sampled_from(["sid", "tok"])), max_size=6, unique_by=_key)
+clashing_names = st.lists(cookies(names=st.sampled_from(["sid", "tok"])), max_size=6, unique_by=_key)
 
 
 def _jar(items: list[Cookie]) -> Jar:
     return Jar(items, domain=DOMAIN, browser="test", store=None)
 
 
-# RFC 6265 rules, written out as the spec states them, as the oracle for J1.
-def _domain_match(host: str, cookie: Cookie) -> bool:  # 5.1.3 and 5.4 step 1
+def _domain_match(host: str, cookie: Cookie) -> bool:  # RFC 6265 5.1.3 and 5.4 step 1
     if cookie.host_only:
         return host == cookie.domain
     return host == cookie.domain or host.endswith("." + cookie.domain)
 
 
-def _path_match(request: str, cookie_path: str) -> bool:  # 5.1.4
+def _path_match(request: str, cookie_path: str) -> bool:  # RFC 6265 5.1.4
     if request == cookie_path:
         return True
     return request.startswith(cookie_path) and (cookie_path.endswith("/") or request[len(cookie_path)] == "/")
@@ -49,8 +47,6 @@ def _pair(cookie: Cookie) -> str:
     path=st.sampled_from(PATHS),
 )
 def test_header_is_the_rfc6265_match(items: list[Cookie], scheme: str, host: str, path: str) -> None:
-    """J1. `header(url)` sends exactly the cookies RFC 6265 sends: domain, path, secure and expiry
-    match, longer paths first, ties in jar order."""
     sent = [
         c
         for c in items
@@ -65,17 +61,15 @@ def test_header_is_the_rfc6265_match(items: list[Cookie], scheme: str, host: str
 
 @given(address=st.ip_addresses(v=4), mapped=st.booleans(), labels=st.sampled_from([2, 3]))
 def test_an_ip_address_domain_matches_only_itself(address: object, mapped: bool, labels: int) -> None:
-    """RFC 6265 section 5.1.3: a host that is an IP address domain-matches only the same string.
-    A cookie for "0.0.1" is not sent to 127.0.0.1, nor to ::ffff:127.0.0.1."""
     v4 = str(address)
     host, netloc = (f"::ffff:{v4}", f"[::ffff:{v4}]") if mapped else (v4, v4)
     suffix = ".".join(v4.split(".")[-labels:])
-    wide = Cookie("sid", SECRET, suffix, host_only=False, path="/", secure=False, expires=None)
+    wide = Cookie("sid", LEAK_MARKER, suffix, host_only=False, path="/", secure=False, expires=None)
     assert _jar_for(suffix, [wide]).header(f"https://{netloc}/", now=NOW) == ""
-    exact = Cookie("sid", SECRET, v4, host_only=False, path="/", secure=False, expires=None)
+    exact = Cookie("sid", LEAK_MARKER, v4, host_only=False, path="/", secure=False, expires=None)
     with pytest.raises(ValueError):
         _jar_for(suffix, [exact])
-    assert _jar_for(v4, [exact]).header(f"https://{v4}/", now=NOW) == f"sid={SECRET}"
+    assert _jar_for(v4, [exact]).header(f"https://{v4}/", now=NOW) == f"sid={LEAK_MARKER}"
 
 
 def _jar_for(domain: str, items: list[Cookie]) -> Jar:
@@ -99,7 +93,7 @@ def test_header_examples() -> None:
 def test_reprs_never_show_a_value(items: list[Cookie]) -> None:
     jar = _jar(items)
     shown = [repr(jar), str(jar), *map(repr, jar.cookies()), *map(str, jar.cookies())]
-    assert not any(SECRET in text for text in shown)
+    assert not any(LEAK_MARKER in text for text in shown)
     assert all(name in repr(jar) for name in jar)
 
 
@@ -118,16 +112,13 @@ def test_mapping_is_by_name_and_refuses_ambiguity(items: list[Cookie]) -> None:
         else:
             with pytest.raises(AmbiguousCookie) as raised:
                 jar[name]
-            assert SECRET not in str(raised.value)
+            assert LEAK_MARKER not in str(raised.value)
     with pytest.raises(KeyError):
         jar["\x00absent"]
 
 
-@given(first=few_names, second=few_names, same=st.booleans())
-def test_equality_never_raises(first: list[Cookie], second: list[Cookie], same: bool) -> None:
-    """Two jars are equal when they hold the same cookies in the same order for the same domain,
-    as two OrderedDicts compare. Against another mapping a jar compares by name and value, and an
-    ambiguous jar, which has no single value for a name, equals no other mapping."""
+@given(first=clashing_names, second=clashing_names, same=st.booleans())
+def test_equality_compares_cookies_in_order(first: list[Cookie], second: list[Cookie], same: bool) -> None:
     a, b = _jar(first), _jar(first if same else second)
     assert a == a
     assert (a == b) == (a.cookies() == b.cookies())
@@ -137,13 +128,13 @@ def test_equality_never_raises(first: list[Cookie], second: list[Cookie], same: 
     assert (plain == a) == (not ambiguous)
 
 
-@given(name=names, value=secrets)
+@given(name=names, value=marked_values)
 def test_a_jar_is_read_only(name: str, value: str) -> None:
-    jar = _jar([Cookie(name, value, DOMAIN, host_only=False, path="/", secure=True, expires=None)])
+    jar: Any = _jar([Cookie(name, value, DOMAIN, host_only=False, path="/", secure=True, expires=None)])
     with pytest.raises(TypeError):
-        jar[name] = "x"  # ty: ignore[invalid-assignment]
+        jar[name] = "x"
     with pytest.raises(AttributeError):
-        jar.cookies()[0].value = "x"  # ty: ignore[invalid-assignment]
+        jar.cookies()[0].value = "x"
 
 
 @pytest.mark.parametrize(
@@ -174,23 +165,21 @@ def test_a_jar_holds_only_its_domain() -> None:
 @pytest.mark.parametrize(
     "bad",
     [
-        "\t",
-        "\n",
-        "\r",
-        "\x00",
-        # A lone surrogate cannot be written as UTF-8: netscape_file would raise UnicodeEncodeError,
-        # whose args hold the whole file text, values included.
-        "\ud800",
+        pytest.param("\t", id="tab"),
+        pytest.param("\n", id="LF"),
+        pytest.param("\r", id="CR"),
+        pytest.param("\x00", id="NUL"),
+        pytest.param("\ud800", id="lone surrogate"),
     ],
 )
-def test_a_cookie_cannot_hold_a_line_break(field: str, bad: str) -> None:
-    fields = {"name": "n", "value": SECRET + "v", "path": "/"}
+def test_a_cookie_refuses_a_forbidden_character(field: str, bad: str) -> None:
+    fields = {"name": "n", "value": LEAK_MARKER + "v", "path": "/"}
     fields[field] += bad
     with pytest.raises(ValueError) as raised:
         Cookie(
             fields["name"], fields["value"], DOMAIN, host_only=False, path=fields["path"], secure=False, expires=None
         )
-    assert SECRET not in str(raised.value)
+    assert LEAK_MARKER not in str(raised.value)
 
 
 def test_domains_are_lower_case_without_a_leading_dot() -> None:

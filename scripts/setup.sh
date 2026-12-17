@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # DESC: Create .venv on Python 3.12 with the dev tools
-# Usage: ./dev setup
 source "$(dirname "$0")/lib/dev.sh"
 
 main() {

@@ -1,5 +1,3 @@
-"""netscape_file: the one file jarlift hands to subprocess tools. read_file: an explicit cookie file."""
-
 from __future__ import annotations
 
 import http.cookiejar
@@ -12,7 +10,7 @@ from pathlib import Path
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
-from strategies import DOMAIN, PATHS, REQUEST_HOSTS, SECRET, any_text, cookies, names
+from strategies import DOMAIN, LEAK_MARKER, PATHS, REQUEST_HOSTS, any_text, cookies, names
 from yt_dlp.cookies import YoutubeDLCookieJar
 
 from jarlift import Cookie, Jar, JarliftError, NoStore, StoreUnreadable, UnsafePath, netscape_file, read_file
@@ -37,15 +35,11 @@ class Boom(Exception):
     pass
 
 
-# Umasks that leave the owner's bits alone, and umasks that clear some of them, so the explicit
-# chmod and fchmod after creation are what the test sees.
 UMASKS = [0o000, 0o002, 0o022, 0o077, 0o177, 0o277, 0o377, 0o477, 0o777]
 
 
 @given(items=unique_cookies, mask=st.sampled_from(UMASKS), fail=st.booleans())
 def test_the_file_is_private_and_gone_afterwards(items: list[Cookie], mask: int, fail: bool) -> None:
-    """J3. The file is 0600 in a 0700 directory whatever the umask, and both are gone on exit,
-    including an exit by exception."""
     seen: list[Path] = []
     with _umask(mask), pytest.raises(Boom) if fail else nullcontext():
         with netscape_file(_jar(items)) as path:
@@ -88,7 +82,6 @@ def _ours(c: Cookie) -> tuple[object, ...]:
     )
 )
 def test_stdlib_and_ytdlp_load_the_same_cookies(items: list[Cookie]) -> None:
-    """The file is the Netscape format that curl, yt-dlp, gallery-dl and http.cookiejar read."""
     with netscape_file(_jar(items)) as path:
         stdlib = http.cookiejar.MozillaCookieJar()
         stdlib.load(str(path), ignore_discard=True, ignore_expires=True)
@@ -109,14 +102,12 @@ def test_read_file_reads_back_what_netscape_file_wrote(items: list[Cookie]) -> N
 
 @given(
     items=st.lists(
-        cookies(names=any_text, values=any_text.map(lambda v: SECRET + v)),
+        cookies(names=any_text, values=any_text.map(lambda v: LEAK_MARKER + v)),
         max_size=6,
         unique_by=lambda c: (c.name, c.domain, c.host_only, c.path),
     )
 )
 def test_read_file_reads_back_any_name_and_value(items: list[Cookie]) -> None:
-    """A Cookie refuses only tab, CR, LF, NUL and lone surrogates. Every other character, U+2028,
-    NEL and form feed included, comes back unchanged and does not end the line."""
     with netscape_file(_jar(items)) as path:
         jar = read_file(path, domain=DOMAIN)
     assert list(map(_ours, jar.cookies())) == list(map(_ours, items))
@@ -133,12 +124,12 @@ def test_read_file_reads_back_any_name_and_value(items: list[Cookie]) -> None:
     path=st.sampled_from(PATHS),
     now=st.integers(min_value=1, max_value=2**40),
 )
-@example(items=[Cookie("sid", SECRET, DOMAIN, False, "/", False, 0)], scheme="https", host=DOMAIN, path="/", now=100)
+@example(
+    items=[Cookie("sid", LEAK_MARKER, DOMAIN, False, "/", False, 0)], scheme="https", host=DOMAIN, path="/", now=100
+)
 def test_a_tool_reading_the_file_sends_what_the_jar_sends(
     items: list[Cookie], scheme: str, host: str, path: str, now: int
 ) -> None:
-    """Whatever the expiry, the file read back sends the same Cookie header as the jar: an
-    expired cookie stays expired and a session cookie stays a session cookie."""
     url = f"{scheme}://{host}{path}"
     with netscape_file(_jar(items)) as written:
         back = read_file(written, domain=DOMAIN)
@@ -154,10 +145,10 @@ def _write(path: Path, text: str, mode: int = 0o600) -> Path:
 LINES = "# Netscape HTTP Cookie File\n" + "\n".join(
     "\t".join(fields)
     for fields in [
-        [".example.com", "TRUE", "/", "TRUE", "0", "sid", SECRET + "a"],
-        ["#HttpOnly_www.example.com", "FALSE", "/a", "FALSE", "2000000000", "tok", SECRET + "b"],
-        [".example.org", "TRUE", "/", "FALSE", "0", "other", SECRET + "c"],
-        [".notexample.com", "TRUE", "/", "FALSE", "0", "look", SECRET + "d"],
+        [".example.com", "TRUE", "/", "TRUE", "0", "sid", LEAK_MARKER + "a"],
+        ["#HttpOnly_www.example.com", "FALSE", "/a", "FALSE", "2000000000", "tok", LEAK_MARKER + "b"],
+        [".example.org", "TRUE", "/", "FALSE", "0", "other", LEAK_MARKER + "c"],
+        [".notexample.com", "TRUE", "/", "FALSE", "0", "look", LEAK_MARKER + "d"],
     ]
 )
 
@@ -165,9 +156,9 @@ LINES = "# Netscape HTTP Cookie File\n" + "\n".join(
 def test_read_file_selects_the_domain_and_names(tmp_path: Path) -> None:
     path = _write(tmp_path / "cookies.txt", LINES + "\n")
     jar = read_file(path, domain="example.com")
-    assert dict(jar) == {"sid": SECRET + "a", "tok": SECRET + "b"}
-    assert jar.cookies()[1] == Cookie("tok", SECRET + "b", "www.example.com", True, "/a", False, 2000000000)
-    assert dict(read_file(path, domain="example.com", names=["tok"])) == {"tok": SECRET + "b"}
+    assert dict(jar) == {"sid": LEAK_MARKER + "a", "tok": LEAK_MARKER + "b"}
+    assert jar.cookies()[1] == Cookie("tok", LEAK_MARKER + "b", "www.example.com", True, "/a", False, 2000000000)
+    assert dict(read_file(path, domain="example.com", names=["tok"])) == {"tok": LEAK_MARKER + "b"}
 
 
 @pytest.mark.parametrize("mode", [0o640, 0o604, 0o644, 0o620, 0o602, 0o610])
@@ -200,10 +191,10 @@ def test_read_file_names_a_missing_file(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        ".example.com\tTRUE\t/\tTRUE\t0\tsid",  # six fields
-        f".example.com\tMAYBE\t/\tTRUE\t0\tsid\t{SECRET}x",
-        f".example.com\tTRUE\t/\tTRUE\tsoon\tsid\t{SECRET}x",
-        f"example.com\tTRUE\t/\tTRUE\t0\tsid\t{SECRET}x",  # subdomain flag without the leading dot
+        pytest.param(".example.com\tTRUE\t/\tTRUE\t0\tsid", id="six fields"),
+        pytest.param(f".example.com\tMAYBE\t/\tTRUE\t0\tsid\t{LEAK_MARKER}x", id="subdomain flag not a boolean"),
+        pytest.param(f".example.com\tTRUE\t/\tTRUE\tsoon\tsid\t{LEAK_MARKER}x", id="expiry not a number"),
+        pytest.param(f"example.com\tTRUE\t/\tTRUE\t0\tsid\t{LEAK_MARKER}x", id="subdomain flag without dot"),
     ],
 )
 def test_read_file_refuses_a_malformed_line_without_quoting_it(tmp_path: Path, line: str) -> None:
@@ -211,15 +202,15 @@ def test_read_file_refuses_a_malformed_line_without_quoting_it(tmp_path: Path, l
     with pytest.raises(StoreUnreadable) as raised:
         read_file(path, domain="example.com")
     assert "line 2" in str(raised.value)
-    assert SECRET not in str(raised.value)
+    assert LEAK_MARKER not in str(raised.value)
 
 
 def test_read_file_refuses_a_cookie_listed_twice(tmp_path: Path) -> None:
-    line = "\t".join([".example.com", "TRUE", "/", "FALSE", "0", "sid", SECRET + "x"])
+    line = "\t".join([".example.com", "TRUE", "/", "FALSE", "0", "sid", LEAK_MARKER + "x"])
     path = _write(tmp_path / "cookies.txt", f"{line}\n{line.upper().replace('SID', 'sid')}\n")
     with pytest.raises(StoreUnreadable) as raised:
         read_file(path, domain="example.com")
-    assert SECRET not in str(raised.value)
+    assert LEAK_MARKER not in str(raised.value)
 
 
 FIELDS = [
@@ -229,10 +220,8 @@ FIELDS = [
     ["TRUE", "FALSE", "x"],
     ["0", "1", "-1", "2000000000", "x", "", "99999999999999999999"],
     ["sid", "SID", "", "tok"],
-    [SECRET, SECRET + "a", ""],
+    [LEAK_MARKER, LEAK_MARKER + "a", ""],
 ]
-# Netscape lines of 0 to 8 fields, each field valid or a near miss, and valid lines that often
-# name the same cookie twice.
 near_misses = st.tuples(*(st.sampled_from(f) for f in FIELDS), st.integers(min_value=0, max_value=8)).map(
     lambda t: "\t".join((*t[:7], "extra")[: t[7]])
 )
@@ -240,16 +229,15 @@ valid = st.tuples(
     st.sampled_from([(".example.com", "TRUE"), (".Example.COM", "TRUE"), ("www.example.com", "FALSE")]),
     st.sampled_from(["/", "/a"]),
     st.sampled_from(["sid", "tok"]),
-).map(lambda t: "\t".join((*t[0], t[1], "FALSE", "0", t[2], SECRET)))
+).map(lambda t: "\t".join((*t[0], t[1], "FALSE", "0", t[2], LEAK_MARKER)))
 
 
 @given(text=st.lists(st.one_of(valid, near_misses, st.text(max_size=20)), max_size=6), crlf=st.booleans())
 def test_read_file_returns_a_jar_or_a_jarlift_error(tmp_path: Path, text: list[str], crlf: bool) -> None:
-    """Whatever a cookie file holds, read_file returns a Jar or raises a JarliftError, without the value."""
     path = tmp_path / "cookies.txt"
     path.unlink(missing_ok=True)
     _write(path, ("\r\n" if crlf else "\n").join(text))
     try:
         read_file(path, domain="example.com")
     except JarliftError as error:
-        assert SECRET not in str(error)
+        assert LEAK_MARKER not in str(error)

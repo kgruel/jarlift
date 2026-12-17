@@ -1,5 +1,3 @@
-"""The Netscape cookie file format: written for subprocess tools, read from an explicit file."""
-
 from __future__ import annotations
 
 import os
@@ -97,5 +95,5 @@ def read_file(path: str | PathLike[str], *, domain: str, names: Iterable[str] | 
     chosen = [c for c in _parse(text, target) if wanted(c.domain, c.name)]
     try:
         return Jar(chosen, domain=jar_domain, browser="file", store=target)
-    except ValueError as error:  # the same cookie on two lines
+    except ValueError as error:
         raise StoreUnreadable(f"{target}: {error}") from None

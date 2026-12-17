@@ -14,13 +14,13 @@ Each guarantee names the tests that hold it.
 2. **No partial jar.** When a selected Chromium value does not decrypt, or the value, name, host, or
    path of a selected row is not UTF-8, `read` raises `Undecryptable` with the cookie names. A
    selected row with NULL or a number where a cookie holds text, or text where it holds a number,
-   raises `StoreUnreadable`. Safari is stricter, as described under "Safari". (`test_chromium.py`
-   J2, `test_corrupt_stores.py`, `test_safari_and_platforms.py`)
+   raises `StoreUnreadable`. Safari is stricter, as described under "Safari". (`test_chromium.py`,
+   `test_corrupt_stores.py`, `test_safari_and_platforms.py`)
 3. **Fresh cookies.** A cookie written after the browser's last WAL checkpoint is read.
    (`test_chromium.py`, `test_firefox.py`, the machines in `test_store_machine.py`)
 4. **Private files.** jarlift creates files only through `_files.py`: 0600 files with `O_CREAT`,
    `O_EXCL`, and `O_NOFOLLOW`, inside a 0700 `mkdtemp` directory, whatever the umask. Each directory
-   is removed on exit, also after an exception. (`test_netscape.py` J3, `test_chromium.py`, and the
+   is removed on exit, also after an exception. (`test_netscape.py`, `test_chromium.py`, and the
    writers ratchet in `test_ratchets.py`)
 5. **No secret in text.** No `repr`, `str`, or exception text holds a cookie value. Exceptions from a
    keyring or a parser are raised `from None`, so a traceback does not show them. (`test_hygiene.py`,
@@ -98,7 +98,7 @@ that might be complete. The alternative returns a partial jar without knowing it
 jarlift reads private parts of `yt_dlp.cookies`: the browser path tables, the decryptor classes, and
 their derived-key attributes. yt-dlp is pinned to one release in `pyproject.toml`.
 `test_ratchets.py` lists every yt-dlp name and attribute jarlift reads.
-`test_ytdlp_contract.py` checks them against the installed release, and runs J4: yt-dlp's Linux
+`test_ytdlp_contract.py` checks them against the installed release, and checks that yt-dlp's Linux
 decryptor decrypts a fixed v10 vector. To move the pin, install the new release and run the suite.
 
 The pin has a cost. An application that also uses yt-dlp for downloads must use the same release.

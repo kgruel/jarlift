@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
-# Unified development harness for jarlift
-# Usage: ./dev <command> [options]
-#
-# Commands are discovered from scripts/*.sh
-# Add a new command by creating scripts/<name>.sh with:
-#   # DESC: One-line description
 set -euo pipefail
 
 cd "$(dirname "$0")"
 
 SCRIPTS_DIR="scripts"
 
-# Colors (disabled if not a terminal)
 if [ -t 1 ]; then
     BOLD=$'\033[1m'
     NC=$'\033[0m'
@@ -19,7 +12,6 @@ else
     BOLD='' NC=''
 fi
 
-# Discover available commands (exclude lib/, _*.sh)
 discover_commands() {
     for script in "$SCRIPTS_DIR"/*.sh; do
         [ -f "$script" ] || continue
@@ -29,7 +21,6 @@ discover_commands() {
     done
 }
 
-# Get description from script's DESC comment
 get_description() {
     local script="$SCRIPTS_DIR/$1.sh"
     grep -m1 "^# DESC:" "$script" 2>/dev/null | sed 's/^# DESC: //' || echo ""
@@ -49,7 +40,6 @@ usage() {
     echo "Run './dev <command> --help' for command-specific options."
 }
 
-# Main dispatch
 cmd="${1:-help}"
 shift || true
 

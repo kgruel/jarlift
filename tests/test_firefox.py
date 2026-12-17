@@ -1,5 +1,3 @@
-"""Firefox stores: plaintext moz_cookies in WAL mode, built by tests/stores.py."""
-
 from __future__ import annotations
 
 import tempfile
@@ -8,13 +6,12 @@ from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from stores import FirefoxStore, Row, store_order
-from strategies import DOMAIN, INSIDE, PATHS, expiries, mixed_case_hosts, names, secrets
+from stores import SESSION_EXPIRY, FirefoxStore, Row, Scheme, store_order
+from strategies import DOMAIN, INSIDE, PATHS, expiries, marked_values, mixed_case_hosts, names
 
 from jarlift import AmbiguousProfile, NoStore, read
 
 OUTSIDE = ["example.org", "notexample.com"]
-SESSION = 2**31  # tests/stores.py writes a session cookie with this expiry
 
 
 def rows(hosts: list[str]) -> st.SearchStrategy[Row]:
@@ -22,11 +19,11 @@ def rows(hosts: list[str]) -> st.SearchStrategy[Row]:
         Row,
         host_key=st.sampled_from(hosts).flatmap(lambda h: st.sampled_from([h, "." + h])),
         name=names,
-        value=secrets,
+        value=marked_values,
         path=st.sampled_from(PATHS),
         expires=expiries,
         secure=st.booleans(),
-        scheme=st.just("plain"),
+        scheme=st.just(Scheme.IN_VALUE_COLUMN),
     )
 
 
@@ -36,7 +33,7 @@ def _key(row: Row) -> tuple[str, str, str]:
 
 def _expected(row: Row) -> tuple[object, ...]:
     host = row.host_key.removeprefix(".")
-    expires = SESSION if row.expires is None else row.expires
+    expires = SESSION_EXPIRY if row.expires is None else row.expires
     return (row.name, row.value, host, not row.host_key.startswith("."), row.path, row.secure, expires)
 
 
@@ -53,7 +50,6 @@ def _in_domain(row: Row) -> bool:
 def test_reads_the_domain_from_the_database_and_its_wal(
     before: list[Row], after: list[Row], schema_version: int
 ) -> None:
-    """Rows in the WAL are read too, and the jar keeps the store's creation order."""
     with tempfile.TemporaryDirectory() as scratch:
         store = FirefoxStore(Path(scratch) / "abcd.default", schema_version=schema_version).put_all(before)
         store.checkpoint()
@@ -68,10 +64,10 @@ def test_reads_the_domain_from_the_database_and_its_wal(
 
 @given(host=mixed_case_hosts())
 def test_a_host_is_selected_whatever_its_case(host: str) -> None:
-    """The Python check lower-cases the host, so the SQL that selects rows must not miss one
-    that differs only in case."""
     with tempfile.TemporaryDirectory() as scratch:
-        store = FirefoxStore(Path(scratch) / "abcd.default").put_all([Row(host, "sid", "1", scheme="plain")])
+        store = FirefoxStore(Path(scratch) / "abcd.default").put_all(
+            [Row(host, "sid", "1", scheme=Scheme.IN_VALUE_COLUMN)]
+        )
         try:
             jar = read("firefox", domain=DOMAIN, profile=store.profile)
         finally:
@@ -82,9 +78,11 @@ def test_a_host_is_selected_whatever_its_case(host: str) -> None:
 
 
 def test_a_cookie_refreshed_after_the_last_checkpoint_is_seen(tmp_path: Path) -> None:
-    store = FirefoxStore(tmp_path / "abcd.default").put_all([Row("." + DOMAIN, "sid", "old", scheme="plain")])
+    store = FirefoxStore(tmp_path / "abcd.default").put_all(
+        [Row("." + DOMAIN, "sid", "old", scheme=Scheme.IN_VALUE_COLUMN)]
+    )
     store.checkpoint()
-    store.put(Row("." + DOMAIN, "sid", "fresh", scheme="plain"))
+    store.put(Row("." + DOMAIN, "sid", "fresh", scheme=Scheme.IN_VALUE_COLUMN))
     try:
         assert read("firefox", domain=DOMAIN, profile=store.profile)["sid"] == "fresh"
     finally:
@@ -93,9 +91,12 @@ def test_a_cookie_refreshed_after_the_last_checkpoint_is_seen(tmp_path: Path) ->
 
 def test_containers_and_partitioned_cookies_are_left_out(tmp_path: Path) -> None:
     store = FirefoxStore(tmp_path / "abcd.default")
-    store.put(Row(DOMAIN, "sid", "default", scheme="plain"))
-    store.put(Row(DOMAIN, "sid", "work", scheme="plain"), origin_attributes="^userContextId=2")
-    store.put(Row(DOMAIN, "sid", "third", scheme="plain"), origin_attributes="^partitionKey=%28https%2Cother.org%29")
+    store.put(Row(DOMAIN, "sid", "default", scheme=Scheme.IN_VALUE_COLUMN))
+    store.put(Row(DOMAIN, "sid", "work", scheme=Scheme.IN_VALUE_COLUMN), origin_attributes="^userContextId=2")
+    store.put(
+        Row(DOMAIN, "sid", "third", scheme=Scheme.IN_VALUE_COLUMN),
+        origin_attributes="^partitionKey=%28https%2Cother.org%29",
+    )
     try:
         assert dict(read("firefox", domain=DOMAIN, profile=store.profile)) == {"sid": "default"}
     finally:
@@ -107,7 +108,9 @@ def _root(home: Path) -> Path:
 
 
 def test_one_profile_is_found_without_naming_it(sandbox: Path) -> None:
-    store = FirefoxStore(_root(sandbox) / "abcd.default-release").put_all([Row(DOMAIN, "sid", "1", scheme="plain")])
+    store = FirefoxStore(_root(sandbox) / "abcd.default-release").put_all(
+        [Row(DOMAIN, "sid", "1", scheme=Scheme.IN_VALUE_COLUMN)]
+    )
     try:
         assert dict(read("firefox", domain=DOMAIN)) == {"sid": "1"}
         assert dict(read("firefox", domain=DOMAIN, profile="abcd.default-release")) == {"sid": "1"}
@@ -116,9 +119,11 @@ def test_one_profile_is_found_without_naming_it(sandbox: Path) -> None:
 
 
 def test_two_profiles_need_a_name(sandbox: Path) -> None:
-    first = FirefoxStore(_root(sandbox) / "abcd.default").put_all([Row(DOMAIN, "who", "a", scheme="plain")])
+    first = FirefoxStore(_root(sandbox) / "abcd.default").put_all(
+        [Row(DOMAIN, "who", "a", scheme=Scheme.IN_VALUE_COLUMN)]
+    )
     second = FirefoxStore(sandbox / ".config" / "mozilla" / "firefox" / "efgh.work")
-    second.put(Row(DOMAIN, "who", "b", scheme="plain"))
+    second.put(Row(DOMAIN, "who", "b", scheme=Scheme.IN_VALUE_COLUMN))
     try:
         with pytest.raises(AmbiguousProfile) as raised:
             read("firefox", domain=DOMAIN)

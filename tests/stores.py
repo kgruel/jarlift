@@ -1,11 +1,6 @@
-"""Synthetic browser cookie stores, built the way each browser writes them.
-
-Chromium encryption is done with `cryptography`, not yt-dlp, so the tests do not check yt-dlp
-against itself. Nothing here reads a real browser profile.
-"""
-
 from __future__ import annotations
 
+import enum
 import hashlib
 import sqlite3
 import struct
@@ -19,16 +14,17 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 WINDOWS_EPOCH_OFFSET = 11644473600  # seconds from 1601-01-01 to 1970-01-01
 MAC_EPOCH_OFFSET = 978307200  # seconds from 1970-01-01 to 2001-01-01
 V11_PASSWORD = b"jarlift-test-keyring-password"
+HOST_KEY_HASH_META_VERSION = 24
 
 
 def chromium_key(password: bytes) -> bytes:
-    """The Linux Chromium key derivation: PBKDF2-SHA1, salt `saltysalt`, one iteration, 16 bytes."""
     return hashlib.pbkdf2_hmac("sha1", password, b"saltysalt", 1, 16)
 
 
 V10_KEY = chromium_key(b"peanuts")
+SESSION_EXPIRY = 2**31
 MAC_PASSWORD = b"jarlift-test-keychain-password"
-MAC_KEY = hashlib.pbkdf2_hmac("sha1", MAC_PASSWORD, b"saltysalt", 1003, 16)  # macOS: 1003 iterations
+MAC_KEY = hashlib.pbkdf2_hmac("sha1", MAC_PASSWORD, b"saltysalt", 1003, 16)
 V11_KEY = chromium_key(V11_PASSWORD)
 WRONG_KEY = chromium_key(b"not-the-key")
 
@@ -40,30 +36,30 @@ def aes_cbc(key: bytes, plaintext: bytes) -> bytes:
     return encryptor.update(data) + encryptor.finalize()
 
 
+class Scheme(enum.Enum):
+    IN_VALUE_COLUMN = enum.auto()
+    V10 = enum.auto()
+    V11 = enum.auto()
+    V10_UNDER_WRONG_KEY = enum.auto()
+    UNKNOWN_PREFIX = enum.auto()
+    V10_PARTIAL_BLOCK = enum.auto()
+    V10_OTHER_HOSTS_HASH = enum.auto()
+    MAC_V10 = enum.auto()
+    MAC_UNPREFIXED_PLAINTEXT = enum.auto()
+
+
 @dataclass(frozen=True)
 class Row:
-    """One cookie row. `scheme` says how the value is stored.
-
-    plain: in the `value` column. v10 and v11: encrypted with the Linux v10 or v11 key.
-    wrong-key: v10 under a key Chromium never used. v99: an unknown version prefix.
-    truncated: v10 with a ciphertext that is not a whole number of AES blocks.
-    other-host: v10 under the right key, but from meta version 24 its domain hash is another host's.
-    mac: v10 under the macOS key derived from MAC_PASSWORD.
-    legacy: the plaintext itself in `encrypted_value`, as macOS reads any value without a v10 prefix.
-    """
-
     host_key: str
     name: str
     value: str
     path: str = "/"
     expires: int | None = None
     secure: bool = False
-    scheme: str = "v10"
+    scheme: Scheme = Scheme.V10
 
 
 def store_order(written: Iterable[Row]) -> list[Row]:
-    """The rows a store holds after these writes, in creation order. The stores below give an
-    overwritten cookie a new creation time, so it moves to the end."""
     final: dict[tuple[str, str, str], Row] = {}
     for row in written:
         key = (row.host_key, row.name, row.path)
@@ -74,25 +70,25 @@ def store_order(written: Iterable[Row]) -> list[Row]:
 
 def encrypt(row: Row, meta_version: int) -> tuple[str, bytes]:
     plaintext = row.value.encode()
-    if meta_version >= 24:
-        hashed = "other.invalid" if row.scheme == "other-host" else row.host_key
+    if meta_version >= HOST_KEY_HASH_META_VERSION:
+        hashed = "other.invalid" if row.scheme is Scheme.V10_OTHER_HOSTS_HASH else row.host_key
         plaintext = hashlib.sha256(hashed.encode()).digest() + plaintext
     match row.scheme:
-        case "plain":
+        case Scheme.IN_VALUE_COLUMN:
             return row.value, b""
-        case "v10" | "other-host":
+        case Scheme.V10 | Scheme.V10_OTHER_HOSTS_HASH:
             return "", b"v10" + aes_cbc(V10_KEY, plaintext)
-        case "v11":
+        case Scheme.V11:
             return "", b"v11" + aes_cbc(V11_KEY, plaintext)
-        case "mac":
+        case Scheme.MAC_V10:
             return "", b"v10" + aes_cbc(MAC_KEY, plaintext)
-        case "legacy":
+        case Scheme.MAC_UNPREFIXED_PLAINTEXT:
             return "", row.value.encode()
-        case "wrong-key":
+        case Scheme.V10_UNDER_WRONG_KEY:
             return "", b"v10" + aes_cbc(WRONG_KEY, plaintext)
-        case "v99":
+        case Scheme.UNKNOWN_PREFIX:
             return "", b"v99" + aes_cbc(V10_KEY, plaintext)
-        case "truncated":
+        case Scheme.V10_PARTIAL_BLOCK:
             return "", b"v10" + aes_cbc(V10_KEY, plaintext)[:-3]
     raise ValueError(row.scheme)
 
@@ -117,12 +113,6 @@ CREATE TABLE cookies(
 
 
 class ChromiumStore:
-    """A Chromium profile directory with a `Cookies` database in WAL mode.
-
-    The writer connection stays open and never checkpoints by itself, as a running browser's
-    does, so rows written after `checkpoint()` live only in `Cookies-wal` until the next one.
-    """
-
     def __init__(self, profile: Path, *, meta_version: int = 24, network: bool = True) -> None:
         self.profile = profile
         self.meta_version = meta_version
@@ -190,8 +180,6 @@ CREATE TABLE moz_cookies(
 
 
 class FirefoxStore:
-    """A Firefox profile directory with `cookies.sqlite` in WAL mode, schema version 17."""
-
     def __init__(self, profile: Path, *, schema_version: int = 17) -> None:
         self.profile = profile
         self.schema_version = schema_version
@@ -205,8 +193,7 @@ class FirefoxStore:
         self._clock = 1_700_000_000_000_000
 
     def put(self, row: Row, *, origin_attributes: str = "") -> None:
-        # Firefox has no session-cookie marker in the store; a far expiry stands in for one.
-        expires = 2**31 if row.expires is None else row.expires
+        expires = SESSION_EXPIRY if row.expires is None else row.expires
         if self.schema_version >= 16:
             expires *= 1000
         self._clock += 1
@@ -234,21 +221,17 @@ class FirefoxStore:
         self.conn.close()
 
 
-def binarycookies(rows: Iterable[Row], *, raw: dict[int, bytes] | None = None) -> bytes:
-    """A Safari `Cookies.binarycookies` file with one page.
-
-    `raw` replaces the value bytes of the row at that index, to plant bytes that are not UTF-8.
-    """
+def binarycookies(rows: Iterable[Row], *, value_bytes_by_row: dict[int, bytes] | None = None) -> bytes:
     records = []
     for index, row in enumerate(rows):
-        value = (raw or {}).get(index, row.value.encode())
+        value = (value_bytes_by_row or {}).get(index, row.value.encode())
         strings = [row.host_key.encode(), row.name.encode(), row.path.encode(), value]
         head = 56
         offsets, body = [], b""
         for s in strings:
             offsets.append(head + len(body))
             body += s + b"\x00"
-        expiry = float((row.expires if row.expires is not None else 2**31) - MAC_EPOCH_OFFSET)
+        expiry = float((row.expires if row.expires is not None else SESSION_EXPIRY) - MAC_EPOCH_OFFSET)
         record = struct.pack(
             "<IIIIIIII8sdd",
             head + len(body),

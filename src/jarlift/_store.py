@@ -1,12 +1,7 @@
-"""A private, consistent snapshot of a browser's SQLite cookie database.
-
-A running browser holds its database open in WAL mode, and a cookie it refreshed minutes ago may
+"""A running browser holds its database open in WAL mode, and a cookie it refreshed minutes ago may
 live only in `<db>-wal` until the next checkpoint. The snapshot copies the database and its WAL
 into a 0700 directory and opens the copy, which replays the WAL. The `-shm` index is not copied:
 SQLite rebuilds it from the WAL when the first connection opens the copy.
-
-The copy is checked against the source before and after: if either file changed meanwhile, it is
-taken again, up to `ATTEMPTS` times. The directory is removed when the snapshot closes.
 """
 
 from __future__ import annotations
@@ -25,7 +20,6 @@ _CHUNK = 1 << 20
 
 
 def copy_file(source: Path, target: Path) -> None:
-    """Copy a file this user owns, without following a symlink, to a new 0600 file."""
     fd, _ = open_owned(source)
     try:
         out = create_private(target)
@@ -52,8 +46,7 @@ def _wal(path: Path) -> Path:
     return path.with_name(path.name + "-wal")
 
 
-def _take(db: Path, copy: Path) -> bool:
-    """Copy the database and its WAL. True when neither changed while they were copied."""
+def _copied_unchanged(db: Path, copy: Path) -> bool:
     before = (_stamp(db), _stamp(_wal(db)))
     for stale in (copy, _wal(copy), copy.with_name(copy.name + "-shm")):
         stale.unlink(missing_ok=True)
@@ -68,12 +61,11 @@ def _take(db: Path, copy: Path) -> bool:
 
 @contextmanager
 def snapshot(db: Path) -> Generator[sqlite3.Connection]:
-    """Yield a read-only connection to a private copy of `db`, its WAL replayed."""
     directory = private_dir()
     try:
         copy = directory / "cookies.sqlite"
         for _ in range(ATTEMPTS):
-            if _take(db, copy):
+            if _copied_unchanged(db, copy):
                 break
         else:
             raise StoreBusy(f"{db} changed while it was copied, {ATTEMPTS} times; try again")

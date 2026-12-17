@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # DESC: Lint, then the test suite
-# Usage: ./dev check
 source "$(dirname "$0")/lib/dev.sh"
 
 main() {
