@@ -417,7 +417,7 @@ def test_a_store_that_changes_during_a_copy_is_copied_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, busy: int
 ) -> None:
     """The browser writes while each of the first `busy` copies is taken. Up to three copies are
-    taken (README), so a read sees the last write after one or two busy copies, and three are busy."""
+    taken (DESIGN.md), so a read sees the last write after one or two busy copies, and three are busy."""
     _store = importlib.import_module("jarlift._store")
     store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "0")])
     copy = _store.copy_file

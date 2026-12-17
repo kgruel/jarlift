@@ -1,4 +1,4 @@
-"""A damaged store raises a JarliftError, never another exception (README: every error is a
+"""A damaged store raises a JarliftError, never another exception (docs/api.md: every error is a
 JarliftError; ValueError and TypeError are for bad arguments only).
 
 Each row is on the domain, so SQL selects it, and each cell holds whatever SQLite can store:

@@ -1,4 +1,4 @@
-"""The README documents the whole public API and every error kind."""
+"""docs/api.md documents the whole public API and every error kind."""
 
 from __future__ import annotations
 
@@ -8,18 +8,23 @@ from pathlib import Path
 import jarlift
 
 ROOT = Path(__file__).parent.parent
-README = (ROOT / "README.md").read_text()
+README = (ROOT / "docs" / "api.md").read_text()
 # Text that names files of this repository: the docs, and every docstring and comment in src and tests.
-NAMING = [ROOT / "README.md", ROOT / "DESIGN.md", *sorted((ROOT / "src" / "jarlift").glob("*.py"))]
+NAMING = [
+    ROOT / "README.md",
+    ROOT / "docs" / "api.md",
+    ROOT / "DESIGN.md",
+    *sorted((ROOT / "src" / "jarlift").glob("*.py")),
+]
 NAMING += sorted((ROOT / "tests").glob("*.py"))
 
 
-def test_the_readme_names_every_public_name() -> None:
+def test_the_api_doc_names_every_public_name() -> None:
     missing = [name for name in jarlift.__all__ if f"`{name}" not in README]
     assert missing == []
 
 
-def test_the_readme_lists_every_error_kind() -> None:
+def test_the_api_doc_lists_every_error_kind() -> None:
     errors = [getattr(jarlift, name) for name in jarlift.__all__]
     kinds = {e.kind for e in errors if isinstance(e, type) and issubclass(e, jarlift.JarliftError)}
     kinds.discard("error")

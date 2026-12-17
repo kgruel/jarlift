@@ -1,8 +1,8 @@
 # jarlift design
 
-jarlift does one thing: it reads one domain's cookies from a local browser profile, in memory. It
-takes what yt-dlp knows about browsers and adds the checks a session reader needs: a fresh
-snapshot, a domain boundary, a refusal of partial jars, and secret-free text.
+jarlift reads one domain's cookies from a local browser profile, in memory. It takes what yt-dlp
+knows about browsers and adds a fresh snapshot, a domain boundary, a refusal of partial jars, and
+secret-free text. The public names are in [docs/api.md](docs/api.md).
 
 ## Guarantees
 
@@ -19,8 +19,8 @@ Each guarantee names the tests that hold it.
 3. **Fresh cookies.** A cookie written after the browser's last WAL checkpoint is read.
    (`test_chromium.py`, `test_firefox.py`, the machines in `test_store_machine.py`)
 4. **Private files.** jarlift creates files only through `_files.py`: 0600 files with `O_CREAT`,
-   `O_EXCL` and `O_NOFOLLOW`, inside a 0700 `mkdtemp` directory, with modes set explicitly after
-   creation. Each directory is removed on exit, also by an exception. (`test_netscape.py` J3,
+   `O_EXCL` and `O_NOFOLLOW`, inside a 0700 `mkdtemp` directory, whatever the umask. Each directory
+   is removed on exit, also by an exception. (`test_netscape.py` J3,
    `test_chromium.py`, and the writers ratchet in `test_ratchets.py`)
 5. **No secret in text.** No `repr`, `str` or exception text holds a cookie value. Exceptions from a
    keyring or a parser are raised `from None`, so a traceback does not show them. (`test_hygiene.py`,
@@ -33,6 +33,15 @@ Each guarantee names the tests that hold it.
 8. **The keyring is asked only when needed.** A read that selects no encrypted cookie, or only v10
    cookies on Linux, never calls the keyring. On macOS only a selected v10 cookie asks the Keychain,
    once per read. (`test_chromium.py`)
+
+## Files, keys and logging
+
+- jarlift keeps cookies in memory. It has no cache and no save function.
+- The only files it writes are the store snapshot, removed before `read` returns, and the
+  `netscape_file`, removed when its `with` block exits.
+- On macOS, Chromium's key comes from the browser's "Safe Storage" Keychain item, which can prompt the
+  first time. On Linux, the v11 key comes from the Secret Service or KWallet.
+- yt-dlp gets a logger that discards everything, because its debug lines can hold raw file bytes.
 
 ## How a read works
 
