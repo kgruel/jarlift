@@ -50,6 +50,13 @@ def test_safari_keeps_the_file_order(macos: None, hosts: list[str]) -> None:
     assert [c.name for c in jar.cookies()] == [r.name for r in rows]
 
 
+def test_a_later_safari_record_replaces_an_earlier_one_in_place(macos: None, tmp_path: Path) -> None:
+    rows = [Row("." + DOMAIN, "sid", "old"), Row("." + DOMAIN, "tok", "t"), Row("." + DOMAIN, "sid", "new")]
+    path = _write(tmp_path / "Cookies.binarycookies", binarycookies(rows))
+    jar = read("safari", domain=DOMAIN, profile=path)
+    assert [(c.name, c.value) for c in jar.cookies()] == [("sid", "new"), ("tok", "t")]
+
+
 def test_safari_finds_its_default_store(macos: None, sandbox: Path) -> None:
     _write(
         sandbox
