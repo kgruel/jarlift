@@ -347,6 +347,17 @@ def test_a_symlinked_database_is_refused(tmp_path: Path) -> None:
         store.close()
 
 
+def test_a_profile_reached_through_a_symlinked_ancestor_is_read(tmp_path: Path) -> None:
+    store = ChromiumStore(tmp_path / "real" / "Default").put_all([Row(DOMAIN, "sid", "1")])
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    try:
+        jar = read("chromium", domain=DOMAIN, profile=tmp_path / "link" / "Default")
+    finally:
+        store.close()
+    assert dict(jar) == {"sid": "1"}
+    assert jar.store == store.db.resolve()
+
+
 def test_a_symlinked_directory_inside_the_profile_is_refused(tmp_path: Path) -> None:
     store = ChromiumStore(tmp_path / "elsewhere").put_all([Row(DOMAIN, "sid", "1")])
     (tmp_path / "Default").mkdir()
