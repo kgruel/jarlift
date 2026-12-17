@@ -499,7 +499,9 @@ def _path_suffixes(names: list[str]) -> set[str]:
 
 
 def _line_citations(text: str, files: set[str]) -> list[str]:
-    return [m.group() for m in _LINE_CITE.finditer(text) if m.group(1) is None or m.group(1) in files]
+    return [
+        m.group() for m in _LINE_CITE.finditer(text) if m.group(1) is None or m.group(1).removeprefix("./") in files
+    ]
 
 
 def test_the_line_citation_pattern() -> None:
@@ -639,9 +641,9 @@ def test_each_release_tag_has_a_heading() -> None:
 # --- README.md links -------------------------------------------------------------------------------
 
 _LINK = re.compile(
-    r"\]\(\s*<?([^)\s>]+)>?(?:\s+\"[^\"]*\")?\s*\)"  # [text](url) and ![alt](url)
+    r"\]\(\s*<?([^)\s>]+)>?(?:\s+(?:\"[^\"]*\"|'[^']*'|\([^)]*\)))?\s*\)"  # [text](url) and ![alt](url)
     r"|^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?"  # [label]: url
-    r"|\b(?:href|src)=\"([^\"]+)\"",  # HTML
+    r"|\b(?:href|src)=(?:\"([^\"]+)\"|'([^']+)')",  # HTML
     re.M,
 )
 _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
@@ -656,7 +658,7 @@ def _repository() -> str:
 def _readme_link_problems(text: str, repository: str, version: str, exists: set[str]) -> list[str]:
     owner_repo = repository.removeprefix("https://github.com/")
     in_repo = re.compile(
-        rf"^https://(?:github\.com/{re.escape(owner_repo)}/(?:blob|tree|raw)|raw\.githubusercontent\.com/{re.escape(owner_repo)})"
+        rf"^https?://(?i:github\.com/{re.escape(owner_repo)}/(?:blob|tree|raw)|raw\.githubusercontent\.com/{re.escape(owner_repo)})"
         r"/([^/]+)/([^#?]*)"
     )
     problems = []
