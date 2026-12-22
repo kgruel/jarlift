@@ -7,6 +7,8 @@ minor versions may carry breaking changes.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-21
+
 ### Added
 
 - `read(browser, *, domain, names=None, profile=None)` for Chromium browsers, Firefox and Safari on macOS and Linux.

@@ -113,11 +113,14 @@ browser. It does not show a browser change that yt-dlp has not caught up with.
   cookies with its key in gnome-keyring 48, and jarlift read them without `XDG_CURRENT_DESKTOP`.
 - **Untested on a real KDE desktop: KWallet.** The tests put scripts in place of `dbus-send` and
   `kwallet-query`.
-- **Untested on a real Mac: the Keychain.** The tests stub it with a known Safe Storage password and
-  decrypt synthetic macOS v10 values (1003 PBKDF2 iterations), but no test reads a real Keychain or a
-  value a real browser wrote.
-- **Untested on a real Mac:** Safari's Full Disk Access denial. The test raises `EACCES` with a 0000
-  file mode. macOS gives `EPERM` without Full Disk Access, and jarlift maps both to `FullDiskAccessDenied`.
+- **Run by hand, not in CI: the Keychain and Safari.** On 2026-12-21, on a Mac, jarlift read a real
+  Chrome profile with its key from the Keychain, and a real Safari store. Chrome's values passed the
+  checks in "How a Chromium value is checked". Safari's format has no such check, and only the cookie
+  names were looked at. In CI, the tests stub the Keychain with a known Safe Storage password and
+  decrypt synthetic macOS v10 values (1003 PBKDF2 iterations).
+- **Untested on a real Mac:** a refused Keychain prompt, and Safari's Full Disk Access denial. The
+  test for the denial raises `EACCES` with a 0000 file mode. macOS gives `EPERM` without Full Disk
+  Access, and jarlift maps both to `FullDiskAccessDenied`.
 
 ## Not in v0.1
 
