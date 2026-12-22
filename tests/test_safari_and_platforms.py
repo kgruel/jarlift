@@ -91,16 +91,6 @@ def test_safari_without_full_disk_access_is_a_typed_error(macos: None, tmp_path:
     assert "Full Disk Access" in str(raised.value)
 
 
-def test_a_safari_record_that_does_not_decode_refuses_the_jar(macos: None, tmp_path: Path) -> None:
-    path = _write(
-        tmp_path / "Cookies.binarycookies",
-        binarycookies(ROWS, value_bytes_by_row={2: b"\xff\xfe" + LEAK_MARKER.encode()}),
-    )
-    with pytest.raises(Undecryptable) as raised:
-        read("safari", domain=DOMAIN, profile=path)
-    assert LEAK_MARKER not in str(raised.value)
-
-
 @pytest.mark.parametrize("damaged", [1e300, -1e300, float("inf"), float("nan")])
 @pytest.mark.parametrize("which", ["expiry", "creation"])
 def test_a_safari_date_no_calendar_holds_refuses_the_store(
@@ -116,7 +106,6 @@ def test_a_safari_date_no_calendar_holds_refuses_the_store(
         read("safari", domain=DOMAIN, profile=path)
 
 
-@pytest.mark.xfail(strict=True, reason="one record that is not UTF-8 refuses every domain")
 @pytest.mark.parametrize("names", [None, {"sid", "tok"}])
 def test_a_safari_record_that_is_not_utf8_is_ignored_when_it_is_not_selected(
     macos: None, tmp_path: Path, names: set[str] | None
@@ -127,7 +116,6 @@ def test_a_safari_record_that_is_not_utf8_is_ignored_when_it_is_not_selected(
     assert set(read("safari", domain=DOMAIN, names=names, profile=path)) == {"sid", "tok"}
 
 
-@pytest.mark.xfail(strict=True, reason="one record that is not UTF-8 refuses every domain")
 @pytest.mark.parametrize("field", [b"BAD-NAME", b"/BAD-PATH", b"BAD-VALUE"])
 def test_a_selected_safari_record_that_is_not_utf8_refuses_the_jar_by_name(
     macos: None, tmp_path: Path, field: bytes
@@ -140,7 +128,6 @@ def test_a_selected_safari_record_that_is_not_utf8_refuses_the_jar_by_name(
     assert LEAK_MARKER not in str(raised.value)
 
 
-@pytest.mark.xfail(strict=True, reason="one record that is not UTF-8 refuses every domain")
 def test_a_safari_record_whose_domain_is_not_utf8_refuses_the_store(macos: None, tmp_path: Path) -> None:
     data = binarycookies([*ROWS, Row(".BAD.example.org", "x", LEAK_MARKER)]).replace(b".BAD.", b".B\xffD.")
     path = _write(tmp_path / "Cookies.binarycookies", data)

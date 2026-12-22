@@ -18,18 +18,14 @@ _SECURE = 1
 
 @dataclass(frozen=True)
 class SafariRecord:
+    """The name, path and value are as stored: whether they must be UTF-8 depends on the domain."""
+
     domain: str
-    name: str
-    value: str = field(repr=False)
-    path: str
+    name: bytes
+    path: bytes
+    value: bytes = field(repr=False)
     secure: bool
     expires: int
-
-
-@dataclass(frozen=True)
-class SafariParse:
-    records: list[SafariRecord]
-    skipped_records: int
 
 
 def _slice(data: bytes, start: int, size: int) -> bytes:
@@ -44,8 +40,7 @@ def _unix_seconds(mac_time: float) -> int:
     return int((_MAC_EPOCH + timedelta(seconds=mac_time)).timestamp())
 
 
-def _record(record: bytes) -> SafariRecord | None:
-    """None when a field is not UTF-8."""
+def _record(record: bytes) -> SafariRecord:
     _size, flags, *starts, expiry, creation = _RECORD.unpack_from(record)
     expires, _ = _unix_seconds(expiry), _unix_seconds(creation)
     raws, cursor = [], _RECORD.size
@@ -55,11 +50,8 @@ def _record(record: bytes) -> SafariRecord | None:
         end = record.index(0, start)
         raws.append(record[start:end])
         cursor = end + 1
-    try:
-        domain, name, path, value = (raw.decode() for raw in raws)
-    except UnicodeDecodeError:
-        return None
-    return SafariRecord(domain.lower(), name, value, path, bool(flags & _SECURE), expires)
+    domain, name, path, value = raws
+    return SafariRecord(domain.decode().lower(), name, path, value, bool(flags & _SECURE), expires)
 
 
 def _records(page: bytes) -> list[bytes]:
@@ -76,11 +68,11 @@ def _records(page: bytes) -> list[bytes]:
     return records
 
 
-def parse_safari(data: bytes) -> SafariParse:
+def parse_safari(data: bytes) -> list[SafariRecord]:
     """The records in file order. A later one with the same domain, path and name replaces an earlier
-    one in place."""
-    found: dict[tuple[str, str, str], SafariRecord] = {}
-    skipped = 0
+    one in place. A domain that is not UTF-8 raises StoreUnreadable, because the record could be for
+    any domain."""
+    found: dict[tuple[str, bytes, bytes], SafariRecord] = {}
     try:
         if data[:4] != b"cook":
             raise ValueError("no signature")
@@ -89,11 +81,8 @@ def parse_safari(data: bytes) -> SafariParse:
         for size in struct.unpack_from(f">{pages}I", data, 8):
             for raw in _records(_slice(data, start, size)):
                 record = _record(raw)
-                if record is None:
-                    skipped += 1
-                else:
-                    found[(record.domain, record.path, record.name)] = record
+                found[(record.domain, record.path, record.name)] = record
             start += size
     except (struct.error, ArithmeticError, ValueError):
         raise StoreUnreadable("Safari's cookie file does not parse") from None
-    return SafariParse(list(found.values()), skipped)
+    return list(found.values())

@@ -128,18 +128,27 @@ def safari_stores(draw: st.DrawFn) -> bytes:
     return b"cook" + struct.pack(f">{len(pages) + 1}I", len(pages), *map(len, pages)) + b"".join(pages) + b"checksum"
 
 
-Parsed = tuple[dict[tuple[str, str, str], tuple[str, bool, int]], int]
+Key = tuple[str, str, str]
+Fields = tuple[str, bool, int]
 
 
-def _by_jarlift(data: bytes) -> Parsed | None:
+def _by_jarlift(data: bytes) -> dict[Key, Fields | None] | None:
+    """By domain, path and name. None in place of a record with a field that is not UTF-8."""
     try:
-        parsed = _safari.parse_safari(data)
+        records = _safari.parse_safari(data)
     except jarlift.StoreUnreadable:
         return None
-    return {(r.domain, r.path, r.name): (r.value, r.secure, r.expires) for r in parsed.records}, parsed.skipped_records
+    found: dict[Key, Fields | None] = {}
+    for r in records:
+        name, path, value = (raw.decode("utf-8", "surrogateescape") for raw in (r.name, r.path, r.value))
+        readable = not any("\udc80" <= c <= "\udcff" for c in name + path + value)
+        found[(r.domain, path, name)] = (value, r.secure, r.expires) if readable else None
+    return found
 
 
-def _by_ytdlp(data: bytes) -> Parsed | None:
+def _by_ytdlp(data: bytes) -> tuple[dict[Key, Fields], int] | None:
+    """What yt-dlp finds, and how many records it skipped because a field is not UTF-8."""
+
     class Found(dict):
         def set_cookie(self, cookie: ytdlp.http.cookiejar.Cookie) -> None:
             self[(cookie.domain, cookie.path, cookie.name)] = (cookie.value or "", bool(cookie.secure), cookie.expires)
@@ -152,10 +161,23 @@ def _by_ytdlp(data: bytes) -> Parsed | None:
     return dict(found), logger.warnings
 
 
+def _assert_no_cookie_ytdlp_would_not_give(
+    ours: dict[Key, Fields | None], theirs: tuple[dict[Key, Fields], int]
+) -> None:
+    cookies, skipped = theirs
+    assert {key: cookies.get(key) for key, fields in ours.items() if fields} == {k: f for k, f in ours.items() if f}
+    assert cookies.keys() <= ours.keys()
+    assert skipped or ours == cookies
+
+
 @given(safari_stores())
 def test_a_safari_store(data: bytes) -> None:
-    parsed = _by_jarlift(data)
-    assert parsed is not None and parsed == _by_ytdlp(data)
+    ours, theirs = _by_jarlift(data), _by_ytdlp(data)
+    assert theirs is not None
+    if ours is None:
+        assert theirs[1], "jarlift refuses a well-formed store only for a domain that is not UTF-8"
+    else:
+        _assert_no_cookie_ytdlp_would_not_give(ours, theirs)
 
 
 @given(safari_stores(), st.data())
@@ -163,8 +185,9 @@ def test_a_damaged_safari_store_never_gives_a_jar_ytdlp_would_not(data: bytes, d
     at = draw.draw(st.integers(0, len(data) - 1))
     damaged = data[:at] + bytes([draw.draw(st.integers(0, 255))]) + data[at + 1 :]
     ours, theirs = _by_jarlift(damaged), _by_ytdlp(damaged)
-    if ours is not None and ours[1] == 0:
-        assert ours == theirs
+    if ours is not None:
+        assert theirs is not None
+        _assert_no_cookie_ytdlp_would_not_give(ours, theirs)
 
 
 @given(st.floats(), st.floats())
@@ -173,4 +196,5 @@ def test_a_safari_store_with_any_two_dates(expiry: float, creation: float) -> No
     record = struct.pack("<IIIIIIII8xdd", 56 + len(texts), 0, 0, 0, 56, 58, 60, 62, expiry, creation) + texts
     page = b"\0\0\1\0" + struct.pack("<III", 1, 16, 0) + record
     data = b"cook" + struct.pack(">II", 1, len(page)) + page
-    assert _by_jarlift(data) == _by_ytdlp(data)
+    theirs = _by_ytdlp(data)
+    assert _by_jarlift(data) == (theirs and theirs[0])

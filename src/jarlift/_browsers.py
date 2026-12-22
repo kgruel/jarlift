@@ -357,16 +357,18 @@ def read_safari(path: Path, domain: str, picks: Picks) -> list[Cookie]:
         fd, _ = open_owned(path)
     except PermissionDenied:
         raise FullDiskAccessDenied(f"macOS refused to open {path}; grant Full Disk Access") from None
-    parsed = parse_safari(read_all(fd))
-    if parsed.skipped_records:
-        raise Undecryptable(
-            f"{parsed.skipped_records} Safari cookie record(s) are not UTF-8, and jarlift does not check whether they are for {domain}"
-        )
-    return [
-        _cookie(r.name, r.value, r.domain, r.path, r.secure, r.expires)
-        for r in parsed.records
-        if picks(r.domain.removeprefix(".").lower(), r.name)
-    ]
+    found, failed = [], []
+    for record in parse_safari(read_all(fd)):
+        name = record.name.decode("utf-8", "replace")
+        if not picks(record.domain.removeprefix("."), name):
+            continue
+        fields = _texts(record.name, record.value, record.path)
+        if fields is None:
+            failed.append(name)
+            continue
+        found.append(_cookie(fields[0], fields[1], record.domain, fields[2], record.secure, record.expires))
+    _refuse(failed, "safari", domain)
+    return found
 
 
 def read_store(browser: str, profile: Profile, domain: str, picks: Picks) -> tuple[list[Cookie], Path]:

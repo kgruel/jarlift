@@ -14,7 +14,7 @@ Each guarantee names the tests that hold it.
 2. **No partial jar.** When a selected Chromium value does not decrypt, or the value, name, host, or
    path of a selected row is not UTF-8, `read` raises `Undecryptable` with the cookie names. A
    selected row with NULL or a number where a cookie holds text, or text where it holds a number,
-   raises `StoreUnreadable`. Safari is stricter, as described under "Safari". (`test_chromium.py`,
+   raises `StoreUnreadable`. (`test_chromium.py`,
    `test_corrupt_stores.py`, `test_safari_and_platforms.py`)
 3. **Fresh cookies.** A cookie written after the browser's last WAL checkpoint is read.
    (`test_chromium.py`, `test_firefox.py`, the machines in `test_store_machine.py`)
@@ -89,10 +89,10 @@ A first-party request does not send them, and including them would give one name
 
 ## Safari
 
-`_safari.py` parses `Cookies.binarycookies`. When any record is not UTF-8, jarlift raises
-`Undecryptable`, whichever domain the record is for. This refuses a read that might be complete. The
-alternative returns a partial jar without knowing it. A date outside the years 1 to 9999 means a damaged
-store, and raises `StoreUnreadable`.
+`_safari.py` parses `Cookies.binarycookies`. The file is one flat list, so jarlift reads every record's
+domain, and decodes the name, path, and value of the selected records only. A record whose domain is
+not UTF-8 could be for any domain, so it raises `StoreUnreadable`. A date outside the years 1 to 9999
+means a damaged store, and raises it too.
 
 ## yt-dlp as an oracle
 
