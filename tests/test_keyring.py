@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Self
 
 import pytest
 import secretstorage
@@ -18,29 +17,39 @@ DOMAIN = "example.com"
 STALE = b"the password of another desktop's keyring"
 
 
-class SecretService:
-    """`secretstorage`'s connection, collection and item, for a keyring that holds one password or none."""
-
-    def __init__(self, password: bytes | None) -> None:
+class Entry:
+    def __init__(self, password: bytes) -> None:
         self._password = password
-
-    def close(self) -> None: ...
-
-    def get_all_items(self) -> list[Self]:
-        return [] if self._password is None else [self]
 
     def get_label(self) -> str:
         return "Chromium Safe Storage"
 
-    def get_secret(self) -> bytes | None:
+    def get_secret(self) -> bytes:
         return self._password
+
+
+class SecretService:
+    """`secretstorage`'s connection and default collection in one."""
+
+    def __init__(self, passwords: Iterable[bytes]) -> None:
+        self._entries = [Entry(password) for password in passwords]
+
+    def close(self) -> None: ...
+
+    def get_all_items(self) -> list[Entry]:
+        return self._entries
 
 
 @pytest.fixture
 def desktop(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., Path]:
     """Sets what each keyring holds. Returns the file that lists the kwallet-query runs."""
 
-    def holding(*, secret_service: bytes | None | Exception, kwallet: bytes | None = None) -> Path:
+    def holding(
+        *,
+        secret_service: Iterable[bytes] | Exception = (),
+        kwallet: bytes | None = None,
+        wallet_name: bytes = b"   kdewallet\n",
+    ) -> Path:
         def connect() -> SecretService:
             if isinstance(secret_service, Exception):
                 raise secret_service
@@ -52,8 +61,9 @@ def desktop(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., Pa
         path, asked = tmp_path / "bin", tmp_path / "asked"
         path.mkdir()
         answer = "failed to read, no such entry" if kwallet is None else kwallet.decode()
+        octal = "".join(f"\\{byte:03o}" for byte in wallet_name)
         for name, body in (
-            ("dbus-send", 'echo "   kdewallet"'),
+            ("dbus-send", f"printf '{octal}'"),
             ("kwallet-query", f'echo "$@" >> "{asked}"\necho "{answer}"'),
         ):
             script = path / name
@@ -89,7 +99,7 @@ def test_no_password_is_keyring_denied_on_every_desktop(
         monkeypatch.delenv("XDG_CURRENT_DESKTOP", raising=False)
     else:
         monkeypatch.setenv("XDG_CURRENT_DESKTOP", name)
-    desktop(secret_service=None)
+    desktop()
     with pytest.raises(KeyringDenied, match="Chromium Safe Storage"):
         read_sid(Scheme.V11)
 
@@ -97,29 +107,51 @@ def test_no_password_is_keyring_denied_on_every_desktop(
 def test_kwallet_is_not_asked_when_the_secret_services_password_is_right(
     desktop: Callable[..., Path], read_sid: Callable[[Scheme], str]
 ) -> None:
-    asked = desktop(secret_service=V11_PASSWORD, kwallet=STALE)
+    asked = desktop(secret_service=[V11_PASSWORD], kwallet=STALE)
     assert read_sid(Scheme.V11) == "right"
     assert not asked.exists()
 
 
-@pytest.mark.parametrize("secret_service", [None, STALE, RuntimeError("no Secret Service on this bus")])
+@pytest.mark.parametrize("secret_service", [[], [STALE], RuntimeError("no Secret Service on this bus")])
 def test_kwallet_is_asked_once_when_the_secret_service_does_not_help(
-    desktop: Callable[..., Path], read_sid: Callable[[Scheme], str], secret_service: bytes | None | Exception
+    desktop: Callable[..., Path], read_sid: Callable[[Scheme], str], secret_service: list[bytes] | Exception
 ) -> None:
     asked = desktop(secret_service=secret_service, kwallet=V11_PASSWORD)
     assert read_sid(Scheme.V11) == "right"
     assert len(asked.read_text().splitlines()) == 1
 
 
+@pytest.mark.xfail(strict=True, reason="only the first Secret Service entry is tried")
+def test_each_secret_service_entry_with_the_browsers_label_is_tried(
+    desktop: Callable[..., Path], read_sid: Callable[[Scheme], str]
+) -> None:
+    """Edge, Opera and Chromium all use the label "Chromium Safe Storage" on Linux."""
+    asked = desktop(secret_service=[STALE, V11_PASSWORD])
+    assert read_sid(Scheme.V11) == "right"
+    assert not asked.exists()
+
+
+@pytest.mark.xfail(strict=True, reason="the wallet's name is used as dbus-send printed it")
+@pytest.mark.parametrize(
+    ("printed", "asked_for"), [(b"", b"kdewallet"), (b" \n", b"kdewallet"), (b"  caf\xe9\n", b"caf\xe9")]
+)
+def test_kwallet_is_asked_whatever_dbus_send_prints_for_the_wallets_name(
+    desktop: Callable[..., Path], read_sid: Callable[[Scheme], str], printed: bytes, asked_for: bytes
+) -> None:
+    asked = desktop(kwallet=V11_PASSWORD, wallet_name=printed)
+    assert read_sid(Scheme.V11) == "right"
+    assert asked.read_bytes().split()[-1] == asked_for
+
+
 def test_a_value_under_the_empty_password_needs_no_keyring_password(
     desktop: Callable[..., Path], read_sid: Callable[[Scheme], str]
 ) -> None:
-    desktop(secret_service=None)
+    desktop()
     assert read_sid(Scheme.V11_UNDER_EMPTY_PASSWORD) == "right"
 
 
 def test_only_wrong_passwords_is_undecryptable(desktop: Callable[..., Path], read_sid: Callable[[Scheme], str]) -> None:
-    desktop(secret_service=STALE, kwallet=STALE)
+    desktop(secret_service=[STALE], kwallet=STALE)
     with pytest.raises(Undecryptable):
         read_sid(Scheme.V11)
 
