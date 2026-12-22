@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -9,10 +10,18 @@ from typing import Any
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from stores import Row, binarycookies
+from stores import MAC_EPOCH_OFFSET, Row, binarycookies
 from strategies import DOMAIN, LEAK_MARKER
 
-from jarlift import Browser, FullDiskAccessDenied, PermissionDenied, Undecryptable, Unsupported, read
+from jarlift import (
+    Browser,
+    FullDiskAccessDenied,
+    PermissionDenied,
+    StoreUnreadable,
+    Undecryptable,
+    Unsupported,
+    read,
+)
 
 ROWS = [
     Row("." + DOMAIN, "sid", LEAK_MARKER + "a", secure=True, expires=2_000_000_000),
@@ -90,6 +99,31 @@ def test_a_safari_record_that_does_not_decode_refuses_the_jar(macos: None, tmp_p
     with pytest.raises(Undecryptable) as raised:
         read("safari", domain=DOMAIN, profile=path)
     assert LEAK_MARKER not in str(raised.value)
+
+
+@pytest.mark.xfail(strict=True, reason="a damaged date is read as a cookie that never expires")
+@pytest.mark.parametrize(
+    ("which", "damaged"),
+    [
+        ("expiry", 1e300),
+        ("expiry", -1e300),
+        ("creation", 1e300),
+        ("creation", -1e300),
+        ("creation", float("inf")),
+        ("creation", float("nan")),
+    ],
+)
+def test_a_safari_date_no_calendar_holds_refuses_the_store(
+    macos: None, tmp_path: Path, which: str, damaged: float
+) -> None:
+    expired = 1_000_000_000
+    data = binarycookies([Row("." + DOMAIN, "sid", LEAK_MARKER, expires=expired)])
+    dates = struct.pack("<dd", expired - MAC_EPOCH_OFFSET, 0.0)
+    assert data.count(dates) == 1
+    broken = (damaged, 0.0) if which == "expiry" else (expired - MAC_EPOCH_OFFSET, damaged)
+    path = _write(tmp_path / "Cookies.binarycookies", data.replace(dates, struct.pack("<dd", *broken)))
+    with pytest.raises(StoreUnreadable):
+        read("safari", domain=DOMAIN, profile=path)
 
 
 def test_safari_is_macos_only(tmp_path: Path) -> None:
