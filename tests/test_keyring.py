@@ -124,7 +124,7 @@ def test_kwallet_is_asked_once_when_the_secret_service_does_not_help(
 def test_each_secret_service_entry_with_the_browsers_label_is_tried(
     desktop: Callable[..., Path], read_sid: Callable[[Scheme], str]
 ) -> None:
-    """Edge, Opera and Chromium all use the label "Chromium Safe Storage" on Linux."""
+    """A keyring lists entries with one label in an arbitrary order."""
     asked = desktop(secret_service=[STALE, V11_PASSWORD])
     assert read_sid(Scheme.V11) == "right"
     assert not asked.exists()

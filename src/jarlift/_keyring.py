@@ -30,7 +30,7 @@ def _keychain(keyring_name: str) -> Iterator[bytes]:
 
 
 def _secret_service(keyring_name: str) -> Iterator[bytes]:
-    """Several entries can have one label: Edge, Opera and Chromium share theirs."""
+    """Several entries can have one label, in an arbitrary order, so each is tried."""
     import secretstorage
 
     with contextlib.closing(secretstorage.dbus_init()) as connection:
