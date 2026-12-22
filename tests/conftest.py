@@ -15,7 +15,9 @@ settings.load_profile("default")
 
 
 def _unreachable(keyring_name: str) -> Iterator[bytes]:
-    raise AssertionError("a test reached the OS keyring; use the keyring fixture")
+    # Not an AssertionError: jarlift turns any Exception from a keyring into KeyringDenied, and a test
+    # that expects KeyringDenied would pass. pytest.fail raises a BaseException.
+    pytest.fail("a test reached the OS keyring; use the keyring fixture")
     yield
 
 

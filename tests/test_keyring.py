@@ -122,3 +122,8 @@ def test_only_wrong_passwords_is_undecryptable(desktop: Callable[..., Path], rea
     desktop(secret_service=STALE, kwallet=STALE)
     with pytest.raises(Undecryptable):
         read_sid(Scheme.V11)
+
+
+def test_the_sandbox_fails_a_test_that_reaches_the_keyring(read_sid: Callable[[Scheme], str]) -> None:
+    with pytest.raises(pytest.fail.Exception, match="reached the OS keyring"):
+        read_sid(Scheme.V11)
