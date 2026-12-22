@@ -103,9 +103,12 @@ FIELDS = st.text(st.characters(exclude_characters="\0", exclude_categories=["Cs"
 ) | st.binary(max_size=6).map(lambda raw: raw.replace(b"\0", b""))
 
 
+VALID_DATES = st.floats(-6e10, 2.5e11)  # seconds from 2001: the years 100 to 9923
+
+
 @st.composite
 def safari_stores(draw: st.DrawFn) -> bytes:
-    """Up to three pages, where `stores.binarycookies` writes one."""
+    """Up to three pages, where `stores.binarycookies` writes one. Every date is a valid one."""
     pages = []
     for _ in range(draw(st.integers(0, 3))):
         records = []
@@ -114,8 +117,8 @@ def safari_stores(draw: st.DrawFn) -> bytes:
             for raw in (draw(FIELDS) for _ in range(4)):
                 starts.append(56 + len(body))
                 body += raw + b"\0"
-            flags, expiry = draw(st.integers(0, 5)), draw(st.integers(-(10**8), 4 * 10**9)) / 4
-            records.append(struct.pack("<IIIIIIII8xdd", 56 + len(body), 0, flags, 0, *starts, expiry, 0.0) + body)
+            flags, expiry, creation = draw(st.integers(0, 5)), draw(VALID_DATES), draw(VALID_DATES)
+            records.append(struct.pack("<IIIIIIII8xdd", 56 + len(body), 0, flags, 0, *starts, expiry, creation) + body)
         starts, at = [], 12 + 4 * len(records)
         for record in records:
             starts.append(at)
@@ -160,6 +163,14 @@ def test_a_damaged_safari_store_never_gives_a_jar_ytdlp_would_not(data: bytes, d
     at = draw.draw(st.integers(0, len(data) - 1))
     damaged = data[:at] + bytes([draw.draw(st.integers(0, 255))]) + data[at + 1 :]
     ours, theirs = _by_jarlift(damaged), _by_ytdlp(damaged)
-    dates_out_of_range = theirs is None and ours is not None and any(abs(e) > 2**37 for _, _, e in ours[0].values())
-    if ours is not None and ours[1] == 0 and not dates_out_of_range:
+    if ours is not None and ours[1] == 0:
         assert ours == theirs
+
+
+@given(st.floats(), st.floats())
+def test_a_safari_store_with_any_two_dates(expiry: float, creation: float) -> None:
+    texts = b"a\0b\0c\0d\0"
+    record = struct.pack("<IIIIIIII8xdd", 56 + len(texts), 0, 0, 0, 56, 58, 60, 62, expiry, creation) + texts
+    page = b"\0\0\1\0" + struct.pack("<III", 1, 16, 0) + record
+    data = b"cook" + struct.pack(">II", 1, len(page)) + page
+    assert _by_jarlift(data) == _by_ytdlp(data)

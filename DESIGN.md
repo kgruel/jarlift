@@ -91,7 +91,8 @@ A first-party request does not send them, and including them would give one name
 
 `_safari.py` parses `Cookies.binarycookies`. When any record is not UTF-8, jarlift raises
 `Undecryptable`, whichever domain the record is for. This refuses a read that might be complete. The
-alternative returns a partial jar without knowing it.
+alternative returns a partial jar without knowing it. A date outside the years 1 to 9999 means a damaged
+store, and raises `StoreUnreadable`.
 
 ## yt-dlp as an oracle
 

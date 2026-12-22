@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 from ._errors import StoreUnreadable
 
-MAC_EPOCH_OFFSET = 978307200  # seconds from 1970-01-01 to 2001-01-01
+_MAC_EPOCH = datetime(2001, 1, 1, tzinfo=UTC)
 _RECORD = struct.Struct("<I4xI4xIIII8xdd")  # size, flags, domain, name, path, value, expiry, creation
 _SECURE = 1
 
@@ -37,9 +38,16 @@ def _slice(data: bytes, start: int, size: int) -> bytes:
     return data[start : start + size]
 
 
+def _unix_seconds(mac_time: float) -> int:
+    """Raises OverflowError or ValueError for a date outside the years 1 to 9999. Only a damaged store
+    has one, and read as a number it would make an expired cookie valid."""
+    return int((_MAC_EPOCH + timedelta(seconds=mac_time)).timestamp())
+
+
 def _record(record: bytes) -> SafariRecord | None:
     """None when a field is not UTF-8."""
-    _size, flags, *starts, expiry, _creation = _RECORD.unpack_from(record)
+    _size, flags, *starts, expiry, creation = _RECORD.unpack_from(record)
+    expires, _ = _unix_seconds(expiry), _unix_seconds(creation)
     raws, cursor = [], _RECORD.size
     for start in starts:
         if start < cursor:
@@ -51,7 +59,7 @@ def _record(record: bytes) -> SafariRecord | None:
         domain, name, path, value = (raw.decode() for raw in raws)
     except UnicodeDecodeError:
         return None
-    return SafariRecord(domain.lower(), name, value, path, bool(flags & _SECURE), int(expiry + MAC_EPOCH_OFFSET))
+    return SafariRecord(domain.lower(), name, value, path, bool(flags & _SECURE), expires)
 
 
 def _records(page: bytes) -> list[bytes]:

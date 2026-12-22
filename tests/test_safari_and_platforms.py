@@ -101,18 +101,8 @@ def test_a_safari_record_that_does_not_decode_refuses_the_jar(macos: None, tmp_p
     assert LEAK_MARKER not in str(raised.value)
 
 
-@pytest.mark.xfail(strict=True, reason="a damaged date is read as a cookie that never expires")
-@pytest.mark.parametrize(
-    ("which", "damaged"),
-    [
-        ("expiry", 1e300),
-        ("expiry", -1e300),
-        ("creation", 1e300),
-        ("creation", -1e300),
-        ("creation", float("inf")),
-        ("creation", float("nan")),
-    ],
-)
+@pytest.mark.parametrize("damaged", [1e300, -1e300, float("inf"), float("nan")])
+@pytest.mark.parametrize("which", ["expiry", "creation"])
 def test_a_safari_date_no_calendar_holds_refuses_the_store(
     macos: None, tmp_path: Path, which: str, damaged: float
 ) -> None:
