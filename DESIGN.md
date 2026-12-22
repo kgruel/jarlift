@@ -24,7 +24,7 @@ Each guarantee names the tests that hold it.
    writers ratchet in `test_ratchets.py`)
 5. **No secret in text.** No `repr`, `str`, or exception text holds a cookie value. Exceptions from a
    keyring or a parser are raised `from None`, so a traceback does not show them. (`test_hygiene.py`,
-   `test_jar.py`)
+   `test_jar.py`, `test_ratchets.py`)
 6. **The store stays in the profile.** jarlift opens a store without following a symlink, refuses a
    symlink anywhere below the profile directory, a symlink loop, a file that is not a regular file
    (a FIFO is refused without blocking), and a file another user owns. (`test_chromium.py`, `test_netscape.py`)

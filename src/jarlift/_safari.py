@@ -6,7 +6,7 @@ Format: https://github.com/libyal/dtformats/blob/main/documentation/Safari%20Coo
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from ._errors import StoreUnreadable
@@ -20,7 +20,7 @@ _SECURE = 1
 class SafariRecord:
     domain: str
     name: str
-    value: str
+    value: str = field(repr=False)
     path: str
     secure: bool
     expires: int
