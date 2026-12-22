@@ -121,7 +121,6 @@ def test_kwallet_is_asked_once_when_the_secret_service_does_not_help(
     assert len(asked.read_text().splitlines()) == 1
 
 
-@pytest.mark.xfail(strict=True, reason="only the first Secret Service entry is tried")
 def test_each_secret_service_entry_with_the_browsers_label_is_tried(
     desktop: Callable[..., Path], read_sid: Callable[[Scheme], str]
 ) -> None:
@@ -131,7 +130,6 @@ def test_each_secret_service_entry_with_the_browsers_label_is_tried(
     assert not asked.exists()
 
 
-@pytest.mark.xfail(strict=True, reason="the wallet's name is used as dbus-send printed it")
 @pytest.mark.parametrize(
     ("printed", "asked_for"), [(b"", b"kdewallet"), (b" \n", b"kdewallet"), (b"  caf\xe9\n", b"caf\xe9")]
 )

@@ -7,7 +7,7 @@ from __future__ import annotations
 import struct
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from typing import get_args
 
 import pytest
@@ -78,9 +78,9 @@ def commands(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     ids=["keychain", "kwallet"],
 )
 def test_the_keyring_commands(
-    commands: list[list[str]], ours: Callable[[str], bytes | None], theirs: Callable[[str], bytes | None]
+    commands: list[list[str]], ours: Callable[[str], Iterator[bytes]], theirs: Callable[[str], bytes | None]
 ) -> None:
-    assert ours("Chrome") == theirs("Chrome") == b"answer"
+    assert [*ours("Chrome")] == [theirs("Chrome")] == [b"answer"]
     half = len(commands) // 2
     mine = [[command[0].removeprefix("/usr/bin/"), *command[1:]] for command in commands[:half]]
     assert mine == commands[half:] and mine

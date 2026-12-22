@@ -1,12 +1,13 @@
 """The browser's "Safe Storage" password, from the OS. The only module that starts a process.
 
-A keyring that holds no password gives None, never an empty password: Chromium did encrypt some
+A keyring that holds no password gives nothing, never an empty password: Chromium did encrypt some
 cookies under the empty one, so the two must stay apart.
 """
 
 from __future__ import annotations
 
 import contextlib
+import os
 import shutil
 import subprocess
 import sys
@@ -20,21 +21,22 @@ def _run(*command: str) -> bytes | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def _keychain(keyring_name: str) -> bytes | None:
+def _keychain(keyring_name: str) -> Iterator[bytes]:
     found = _run(
         "/usr/bin/security", "find-generic-password", "-w", "-a", keyring_name, "-s", f"{keyring_name} Safe Storage"
     )
-    return None if found is None else found.removesuffix(b"\n")
+    if found is not None:
+        yield found.removesuffix(b"\n")
 
 
-def _secret_service(keyring_name: str) -> bytes | None:
+def _secret_service(keyring_name: str) -> Iterator[bytes]:
+    """Several entries can have one label: Edge, Opera and Chromium share theirs."""
     import secretstorage
 
     with contextlib.closing(secretstorage.dbus_init()) as connection:
-        for item in secretstorage.get_default_collection(connection).get_all_items():
-            if item.get_label() == f"{keyring_name} Safe Storage":
-                return item.get_secret()
-    return None
+        items = secretstorage.get_default_collection(connection).get_all_items()
+        found = [item.get_secret() for item in items if item.get_label() == f"{keyring_name} Safe Storage"]
+    yield from found
 
 
 def _network_wallet() -> str:
@@ -48,14 +50,14 @@ def _network_wallet() -> str:
                 path,
                 "org.kde.KWallet.networkWallet",
             )
-            if name is not None:
-                return name.decode().strip()
+            if name is not None and name.strip():
+                return os.fsdecode(name.strip())
     return "kdewallet"
 
 
-def _kwallet(keyring_name: str) -> bytes | None:
+def _kwallet(keyring_name: str) -> Iterator[bytes]:
     if shutil.which("kwallet-query") is None:
-        return None
+        return
     found = _run(
         "kwallet-query",
         "--read-password",
@@ -64,9 +66,8 @@ def _kwallet(keyring_name: str) -> bytes | None:
         f"{keyring_name} Keys",
         _network_wallet(),
     )
-    if found is None or found.lower().startswith(b"failed to read"):  # it exits 0 for a missing entry
-        return None
-    return found.removesuffix(b"\n")
+    if found is not None and not found.lower().startswith(b"failed to read"):  # it exits 0 for a missing entry
+        yield found.removesuffix(b"\n")
 
 
 def passwords(keyring_name: str) -> Iterator[bytes]:
@@ -80,12 +81,10 @@ def passwords(keyring_name: str) -> Iterator[bytes]:
     found = False
     for ask in (_keychain,) if sys.platform == "darwin" else (_secret_service, _kwallet):
         try:
-            password = ask(keyring_name)
+            for password in ask(keyring_name):
+                found = True
+                yield password
         except Exception as error:
             refusal = refusal or error
-            continue
-        if password is not None:
-            found = True
-            yield password
     if refusal is not None and not found:
         raise refusal
