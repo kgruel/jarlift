@@ -7,7 +7,8 @@ from pathlib import Path
 SRC = Path(__file__).parent.parent / "src" / "jarlift"
 MODULES = {p.name: ast.parse(p.read_text(), str(p)) for p in sorted(SRC.glob("*.py"))}
 
-THIRD_PARTY: dict[str, set[str]] = {"_ytdlp.py": {"yt_dlp"}}
+THIRD_PARTY: dict[str, set[str]] = {"_crypt.py": {"cryptography"}, "_keyring.py": {"secretstorage"}}
+PROCESS = {"_keyring.py": {"subprocess"}}
 
 FORBIDDEN_IMPORTS = {
     "asyncio",
@@ -33,20 +34,6 @@ FORBIDDEN_IMPORTS = {
     "warnings",
     "websocket",
 }
-
-YTDLP_SURFACE = {
-    "yt_dlp.aes.aes_cbc_decrypt_bytes",
-    "yt_dlp.cookies.CHROMIUM_BASED_BROWSERS",
-    "yt_dlp.cookies.LinuxChromeCookieDecryptor",
-    "yt_dlp.cookies.MacChromeCookieDecryptor",
-    "yt_dlp.cookies.ParserError",
-    "yt_dlp.cookies.SUPPORTED_BROWSERS",
-    "yt_dlp.cookies._firefox_browser_dirs",
-    "yt_dlp.cookies._get_chromium_based_browser_settings",
-    "yt_dlp.cookies.get_cookie_decryptor",
-    "yt_dlp.cookies.parse_safari_cookies",
-}
-YTDLP_PRIVATE_ATTRIBUTES = {"_empty_key", "_v10_key", "_v11_key"}
 
 WRITERS: dict[tuple[str, str], set[str]] = {
     ("_files.py", "create_private"): {"open", "fchmod"},
@@ -102,6 +89,7 @@ def test_never_imports_network_process_or_logging() -> None:
     for name, module in MODULES.items():
         imports = _imports(module)
         banned = {i for i in imports if i in FORBIDDEN_IMPORTS or i.split(".")[0] in FORBIDDEN_IMPORTS}
+        banned -= PROCESS.get(name, set())
         assert not banned, f"{name} imports {sorted(banned)}"
 
 
@@ -115,42 +103,6 @@ def test_never_prints() -> None:
             and node.func.id in {"print", "breakpoint"}
         ]
         assert not calls, f"{name} calls print or breakpoint"
-
-
-def _ytdlp_names() -> set[str]:
-    module = MODULES.get("_ytdlp.py")
-    if module is None:
-        return set()
-    aliases: dict[str, str] = {}
-    found: set[str] = set()
-    for node in ast.walk(module):
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("yt_dlp"):
-            for alias in node.names:
-                qualified = f"{node.module}.{alias.name}"
-                aliases[alias.asname or alias.name] = qualified
-                found.add(qualified)
-    for node in ast.walk(module):
-        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
-            found.add(f"{aliases[node.value.id]}.{node.attr}")
-    modules = {q for a, q in aliases.items() if any(f.startswith(q + ".") for f in found)}
-    return found - modules
-
-
-def _ytdlp_private_attributes() -> set[str]:
-    module = MODULES["_ytdlp.py"]
-    return {
-        node.attr
-        for node in ast.walk(module)
-        if isinstance(node, ast.Attribute)
-        and node.attr.startswith("_")
-        and not node.attr.startswith("__")
-        and not (isinstance(node.value, ast.Name) and node.value.id in {"self", "cookies", "aes"})
-    }
-
-
-def test_ytdlp_surface_is_pinned() -> None:
-    assert _ytdlp_names() == YTDLP_SURFACE
-    assert _ytdlp_private_attributes() == YTDLP_PRIVATE_ATTRIBUTES
 
 
 OS_ONLY_CALLS = {"write", "replace"}

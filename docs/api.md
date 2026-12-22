@@ -87,7 +87,7 @@ Base class of every error below. `read` and `read_file` raise these when a read 
 
 ### `KeyringDenied`
 
-`kind` is `keyring-denied`. Raised when the keyring gives no key for a selected encrypted cookie.
+`kind` is `keyring-denied`. Raised when no OS keyring gives a password for a selected encrypted cookie.
 
 ### `Undecryptable`
 

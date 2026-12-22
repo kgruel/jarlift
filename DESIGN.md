@@ -1,8 +1,8 @@
 # jarlift design
 
-jarlift reads one domain's cookies from a local browser profile, in memory. It takes what yt-dlp
-knows about browsers and adds a fresh snapshot, a domain boundary, a refusal of partial jars, and
-secret-free text. The public names are in [docs/api.md](docs/api.md).
+jarlift reads one domain's cookies from a local browser profile, in memory. It works on a fresh
+snapshot of the browser's store, refuses to return a partial jar, and keeps values out of its text.
+The public names are in [docs/api.md](docs/api.md).
 
 ## Guarantees
 
@@ -28,11 +28,13 @@ Each guarantee names the tests that hold it.
 6. **The store stays in the profile.** jarlift opens a store without following a symlink, refuses a
    symlink anywhere below the profile directory, a symlink loop, a file that is not a regular file
    (a FIFO is refused without blocking), and a file another user owns. (`test_chromium.py`, `test_netscape.py`)
-7. **No network, no process, no logging.** `src/` imports none of them, and only `_ytdlp.py` imports
-   yt-dlp. yt-dlp starts a process only to ask the OS keyring. (`test_ratchets.py`)
+7. **No network, no logging, and a process only for the keyring.** `src/` imports no network or
+   logging module. Only `_keyring.py` starts a process: `/usr/bin/security` on macOS, `dbus-send` and
+   `kwallet-query` on Linux. (`test_ratchets.py`, `test_ytdlp_oracle.py`)
 8. **The keyring is asked only when needed.** A read that selects no encrypted cookie, or only v10
-   cookies on Linux, never calls the keyring. On macOS only a selected v10 cookie asks the Keychain,
-   once per read. (`test_chromium.py`)
+   cookies on Linux, never asks a keyring. On macOS only a selected v10 cookie asks the Keychain, once
+   per read. On Linux each keyring is asked at most once per read, and KWallet only when no password
+   from the Secret Service decrypted the value. (`test_chromium.py`, `test_keyring.py`)
 
 ## Files, keys, and logging
 
@@ -41,9 +43,14 @@ the store snapshot, removed before `read` returns, and the `netscape_file`, remo
 block exits.
 
 On macOS, Chromium's key comes from the browser's "Safe Storage" Keychain item. macOS can show a
-prompt for that item the first time jarlift reads it. On Linux, the v11 key comes from the Secret Service or KWallet.
+prompt for that item the first time jarlift reads it.
 
-yt-dlp gets a logger that discards everything, because its debug lines can hold raw file bytes.
+On Linux, the v11 key comes from the Secret Service or from KWallet 5 or 6. jarlift asks the Secret
+Service, then KWallet, and does not choose by `XDG_CURRENT_DESKTOP`. A systemd timer or an ssh session
+does not have that variable, and a user who changed desktops has an old password in one keyring. When
+no password decrypts a v11 value, jarlift tries the empty one, because Chromium wrote some values under
+it ([crbug.com/40055416](https://crbug.com/40055416)). Only then does it raise `KeyringDenied`, if no
+keyring gave a password, or `Undecryptable`, if one did.
 
 ## How a read works
 
@@ -58,23 +65,17 @@ yt-dlp gets a logger that discards everything, because its debug lines can hold 
    in Python. Remove the copy.
 5. Decrypt the selected Chromium values. Build the `Jar`.
 
-## Why jarlift decrypts Chromium values itself
+## How a Chromium value is checked
 
-yt-dlp's `decrypt` cannot report a wrong key. Its PKCS#7 unpad does not check the padding bytes, so a
-value decrypted with the wrong key usually comes back as an empty or garbled string, not `None`.
-`test_ytdlp_contract.py` records this: more than 40 of 50 wrong-key values are accepted. yt-dlp's
-`extract_cookies_from_browser` also drops every value that does return `None`, and reports only a
-store-wide count in a log line.
-
-So jarlift takes the derived keys from yt-dlp's decryptor and decrypts with three checks. The padding
-must be valid. From meta version 24, the first 32 bytes must be the SHA-256 of the row's `host_key`,
-which is Chromium's own check. The text must be UTF-8. Before meta version 24 there is no domain hash,
-and a wrong key passes the two other checks with low but nonzero probability.
+AES-CBC does not report a wrong key: the result is an empty or garbled value. So jarlift checks three
+things. The PKCS#7 padding must be valid. From meta version 24, the first 32 bytes must be the SHA-256
+of the row's `host_key`, which is Chromium's own check. The text must be UTF-8. Before meta version 24
+there is no domain hash, and a wrong key passes the two other checks with low but nonzero probability.
 
 ## Why the WAL is copied and the `-shm` is not
 
-yt-dlp copies the main database file only, so it misses every cookie written since the last
-checkpoint, for Chromium and for Firefox (`test_ytdlp_contract.py`). jarlift copies `-wal` with it.
+The main database file alone misses every cookie written since the last checkpoint, for Chromium and
+for Firefox. jarlift copies `-wal` with it.
 
 The `-shm` file is the WAL's shared-memory index. SQLite's Unix VFS truncates it and rebuilds it
 from the WAL when the first connection opens a database, so a copied `-shm` is never read. A test
@@ -88,29 +89,32 @@ A first-party request does not send them, and including them would give one name
 
 ## Safari
 
-yt-dlp parses `Cookies.binarycookies`. When a record is not UTF-8, yt-dlp skips it with a warning and
-cannot say which domain it belonged to. jarlift counts those warnings and raises `Undecryptable` for
-any skipped record, since it cannot rule out that the record was the domain's. This refuses a read
-that might be complete. The alternative returns a partial jar without knowing it.
+`_safari.py` parses `Cookies.binarycookies`. When any record is not UTF-8, jarlift raises
+`Undecryptable`, whichever domain the record is for. This refuses a read that might be complete. The
+alternative returns a partial jar without knowing it.
 
-## The yt-dlp pin
+## yt-dlp as an oracle
 
-jarlift reads private parts of `yt_dlp.cookies`: the browser path tables, the decryptor classes, and
-their derived-key attributes. yt-dlp is pinned to one release in `pyproject.toml`.
-`test_ratchets.py` lists every yt-dlp name and attribute jarlift reads.
-`test_ytdlp_contract.py` checks them against the installed release, and checks that yt-dlp's Linux
-decryptor decrypts a fixed v10 vector. To move the pin, install the new release and run the suite.
+The browser paths, the keyring names and commands, the key derivation, and the Safari format are
+jarlift's own code, written from what yt-dlp knows. yt-dlp is a development dependency only, so an
+application can use any release of it.
 
-The pin has a cost. An application that also uses yt-dlp for downloads must use the same release.
+`test_ytdlp_oracle.py` checks jarlift against the release in `uv.lock`. Run
+`uv lock --upgrade-package yt-dlp` and the suite: a failure there names what yt-dlp learned about a
+browser. It does not show a browser change that yt-dlp has not caught up with.
 
 ## What is tested where
 
 - Linux Chromium v10 and v11, meta versions 23 and 24, Firefox schemas 15 to 17, and Safari's file
   format run on every platform in CI against synthetic stores. The tests set `sys.platform` to
   `"linux"`, and replace the OS keyring with a stub that fails the test if it is reached.
-- **Untested on a real Mac: the Keychain.** jarlift builds yt-dlp's Mac decryptor and takes its v10
-  key. The tests stub the Keychain with a known Safe Storage password and decrypt synthetic macOS v10
-  values (1003 PBKDF2 iterations), but no test reads a real Keychain or a value a real browser wrote.
+- **Run by hand, not in CI: the Secret Service.** On 2026-12-21, on Debian 13, Chromium 156 wrote v11
+  cookies with its key in gnome-keyring 48, and jarlift read them without `XDG_CURRENT_DESKTOP`.
+- **Untested on a real KDE desktop: KWallet.** The tests put scripts in place of `dbus-send` and
+  `kwallet-query`.
+- **Untested on a real Mac: the Keychain.** The tests stub it with a known Safe Storage password and
+  decrypt synthetic macOS v10 values (1003 PBKDF2 iterations), but no test reads a real Keychain or a
+  value a real browser wrote.
 - **Untested on a real Mac:** Safari's Full Disk Access denial. The test raises `EACCES` with a 0000
   file mode. macOS gives `EPERM` without Full Disk Access, and jarlift maps both to `FullDiskAccessDenied`.
 
@@ -125,6 +129,8 @@ jarlift v0.1 does not have these:
 - Windows.
 - Another user's profile.
 - A container or partitioned cookie.
-- A choice of Linux keyring backend. yt-dlp picks one from the desktop environment.
-- Arc and other Chromium browsers that yt-dlp does not list.
+- A choice of Linux keyring.
+- Chromium's v12 values. Their key comes from the Secret portal, which Chromium has for sandboxed
+  environments such as Flatpak. A selected one raises `Undecryptable`.
+- Arc and other Chromium browsers that [docs/api.md](docs/api.md) does not list.
 - A logger.

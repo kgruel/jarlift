@@ -2,9 +2,9 @@
 
 Read one domain's cookies from a local browser profile, in memory.
 
-jarlift is a thin layer over yt-dlp's cookie module. It snapshots the browser's cookie store, selects
-one domain's rows, and decrypts only those. It returns a read-only mapping whose `repr` never shows a
-value. If a selected cookie cannot be decrypted, it raises instead of returning the rest.
+jarlift snapshots the browser's cookie store, selects one domain's rows, and decrypts only those. It
+returns a read-only mapping whose `repr` never shows a value. If a selected cookie cannot be
+decrypted, it raises instead of returning the rest.
 
 ## Install
 

@@ -26,6 +26,7 @@ SESSION_EXPIRY = 2**31
 MAC_PASSWORD = b"jarlift-test-keychain-password"
 MAC_KEY = hashlib.pbkdf2_hmac("sha1", MAC_PASSWORD, b"saltysalt", 1003, 16)
 V11_KEY = chromium_key(V11_PASSWORD)
+EMPTY_KEY = chromium_key(b"")
 WRONG_KEY = chromium_key(b"not-the-key")
 
 
@@ -40,6 +41,7 @@ class Scheme(enum.Enum):
     IN_VALUE_COLUMN = enum.auto()
     V10 = enum.auto()
     V11 = enum.auto()
+    V11_UNDER_EMPTY_PASSWORD = enum.auto()
     V10_UNDER_WRONG_KEY = enum.auto()
     UNKNOWN_PREFIX = enum.auto()
     V10_PARTIAL_BLOCK = enum.auto()
@@ -80,6 +82,8 @@ def encrypt(row: Row, meta_version: int) -> tuple[str, bytes]:
             return "", b"v10" + aes_cbc(V10_KEY, plaintext)
         case Scheme.V11:
             return "", b"v11" + aes_cbc(V11_KEY, plaintext)
+        case Scheme.V11_UNDER_EMPTY_PASSWORD:
+            return "", b"v11" + aes_cbc(EMPTY_KEY, plaintext)
         case Scheme.MAC_V10:
             return "", b"v10" + aes_cbc(MAC_KEY, plaintext)
         case Scheme.MAC_UNPREFIXED_PLAINTEXT:

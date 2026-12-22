@@ -16,4 +16,5 @@ minor versions may carry breaking changes.
 - Typed errors under `JarliftError`, each with a stable `kind`.
 - A WAL-aware snapshot, so a cookie written since the browser's last checkpoint is read.
 - Strict Chromium decryption: padding, domain hash and UTF-8 checks, and `Undecryptable` for any failed selected cookie.
-- yt-dlp pinned to 2026.10.26, with a contract test over every yt-dlp name jarlift reads.
+- On Linux, both the Secret Service and KWallet are tried, with or without a desktop session, so a systemd timer can read v11 cookies.
+- The only runtime dependencies are `cryptography` and, on Linux, `secretstorage`.

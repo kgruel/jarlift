@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
 
+from ._crypt import ChromiumKeys, aes_cbc_decrypt
 from ._errors import (
     AmbiguousProfile,
     FullDiskAccessDenied,
@@ -22,17 +23,9 @@ from ._errors import (
 )
 from ._files import open_owned, read_all
 from ._jar import Cookie
+from ._paths import CHROMIUM_BROWSERS, SUPPORTED_BROWSERS, ChromiumLayout, chromium_layout, firefox_roots
+from ._safari import parse_safari
 from ._store import snapshot
-from ._ytdlp import (
-    CHROMIUM_BROWSERS,
-    SUPPORTED_BROWSERS,
-    ChromiumKeys,
-    ChromiumLayout,
-    aes_cbc_decrypt,
-    chromium_layout,
-    firefox_roots,
-    parse_safari,
-)
 
 Picks = Callable[[str, str], bool]
 Profile = str | PathLike[str] | None
@@ -312,7 +305,7 @@ def read_chromium(browser: str, db: Path, layout: ChromiumLayout, domain: str, p
         if value:
             text = _text(value)
         elif encrypted:
-            keys = keys or ChromiumKeys(layout.browser_dir, layout.keyring_name, meta_version)
+            keys = keys or ChromiumKeys(layout.keyring_name)
             text = decrypt(encrypted, host_key, meta_version, keys)
         else:
             text = ""
@@ -367,7 +360,7 @@ def read_safari(path: Path, domain: str, picks: Picks) -> list[Cookie]:
     parsed = parse_safari(read_all(fd))
     if parsed.skipped_records:
         raise Undecryptable(
-            f"{parsed.skipped_records} Safari cookie record(s) are not UTF-8, and jarlift cannot tell whether they are for {domain}"
+            f"{parsed.skipped_records} Safari cookie record(s) are not UTF-8, and jarlift does not check whether they are for {domain}"
         )
     return [
         _cookie(r.name, r.value, r.domain, r.path, r.secure, r.expires)

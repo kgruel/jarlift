@@ -6,17 +6,17 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
-import yt_dlp.cookies
 from hypothesis import given
 from hypothesis import strategies as st
 from stores import MAC_PASSWORD, V11_PASSWORD, ChromiumStore, Row, Scheme, store_order
 from strategies import DOMAIN, INSIDE, LEAK_MARKER, PATHS, expiries, marked_values, mixed_case_hosts, names
 
 import jarlift
+import jarlift._keyring
 from jarlift import (
     KeyringDenied,
     NoStore,
@@ -218,12 +218,12 @@ def test_v10_cookies_never_ask_the_keyring(tmp_path: Path) -> None:
 def keychain(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     asked: list[str] = []
 
-    def password(keyring_name: str, logger: object) -> bytes:
+    def passwords(keyring_name: str) -> Iterator[bytes]:
         asked.append(keyring_name)
-        return MAC_PASSWORD
+        yield MAC_PASSWORD
 
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(yt_dlp.cookies, "_get_mac_keyring_password", password)
+    monkeypatch.setattr(jarlift._keyring, "passwords", passwords)
     return asked
 
 
@@ -261,7 +261,7 @@ def test_macos_never_asks_the_keychain_without_a_v10_cookie(tmp_path: Path, keyc
 def test_macos_without_a_keychain_password_is_keyring_denied(
     tmp_path: Path, keychain: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(yt_dlp.cookies, "_get_mac_keyring_password", lambda keyring_name, logger: None)
+    monkeypatch.setattr(jarlift._keyring, "passwords", lambda keyring_name: iter(()))
     store = ChromiumStore(tmp_path / "Default").put_all([Row(DOMAIN, "sid", "1", scheme=Scheme.MAC_V10)])
     try:
         with pytest.raises(KeyringDenied):

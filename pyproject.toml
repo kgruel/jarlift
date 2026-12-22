@@ -1,19 +1,17 @@
 [project]
 name = "jarlift"
 version = "0.1.0"
-description = "Read one domain's cookies from a local browser profile, in memory, over yt-dlp's cookie module"
+description = "Read one domain's cookies from a local browser profile, in memory"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Kyle Gruel" }]
 requires-python = ">=3.12"
-keywords = ["cookies", "browser", "chromium", "firefox", "safari", "yt-dlp", "session"]
-# yt-dlp is pinned to one release: jarlift reads parts of its cookie module that are not a
-# stable API, and tests/test_ytdlp_contract.py checks those parts against this pin.
-# secretstorage is declared, not optional: without it yt-dlp cannot read the Chromium v11 key
-# from the Secret Service on Linux.
+keywords = ["cookies", "browser", "chromium", "firefox", "safari", "session"]
+# secretstorage is declared, not optional: without it jarlift cannot read the Chromium v11 key from
+# the Secret Service on Linux.
 dependencies = [
-    "yt-dlp==2026.10.26",
+    "cryptography>=42",
     'secretstorage>=3.3; sys_platform == "linux"',
 ]
 classifiers = [
@@ -36,12 +34,13 @@ Issues = "https://github.com/kgruel/jarlift/issues"
 
 [dependency-groups]
 dev = [
-    "cryptography>=42",
     "hypothesis>=6.100",
     "pytest>=8.0",
     "pytest-xdist",
     "ruff>=0.8",
+    "secretstorage>=3.3",  # on every platform: the tests fake it, and ty reads its types
     "ty",
+    "yt-dlp",  # the oracle in tests/test_ytdlp_oracle.py; jarlift itself never imports it
 ]
 
 [build-system]
