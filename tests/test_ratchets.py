@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
+import importlib
 import sys
 from pathlib import Path
+
+import pytest
 
 SRC = Path(__file__).parent.parent / "src" / "jarlift"
 MODULES = {p.name: ast.parse(p.read_text(), str(p)) for p in sorted(SRC.glob("*.py"))}
@@ -103,6 +107,19 @@ def test_never_prints() -> None:
             and node.func.id in {"print", "breakpoint"}
         ]
         assert not calls, f"{name} calls print or breakpoint"
+
+
+@pytest.mark.xfail(strict=True, reason="SafariRecord shows its value")
+def test_every_dataclass_that_holds_a_value_hides_it() -> None:
+    hidden = {
+        cls.__name__: not field.repr
+        for name in MODULES
+        for cls in vars(importlib.import_module(f"jarlift.{name.removesuffix('.py')}")).values()
+        if isinstance(cls, type) and dataclasses.is_dataclass(cls)
+        for field in dataclasses.fields(cls)
+        if field.name == "value"
+    }
+    assert hidden == {"Cookie": True, "SafariRecord": True}
 
 
 OS_ONLY_CALLS = {"write", "replace"}
