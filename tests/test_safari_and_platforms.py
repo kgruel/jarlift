@@ -116,6 +116,39 @@ def test_a_safari_date_no_calendar_holds_refuses_the_store(
         read("safari", domain=DOMAIN, profile=path)
 
 
+@pytest.mark.xfail(strict=True, reason="one record that is not UTF-8 refuses every domain")
+@pytest.mark.parametrize("names", [None, {"sid", "tok"}])
+def test_a_safari_record_that_is_not_utf8_is_ignored_when_it_is_not_selected(
+    macos: None, tmp_path: Path, names: set[str] | None
+) -> None:
+    other = Row("." + DOMAIN, "unasked", "x") if names else Row(".example.org", "sid", "x")
+    data = binarycookies([*ROWS, other], value_bytes_by_row={3: b"\xff\xfe"})
+    path = _write(tmp_path / "Cookies.binarycookies", data)
+    assert set(read("safari", domain=DOMAIN, names=names, profile=path)) == {"sid", "tok"}
+
+
+@pytest.mark.xfail(strict=True, reason="one record that is not UTF-8 refuses every domain")
+@pytest.mark.parametrize("field", [b"BAD-NAME", b"/BAD-PATH", b"BAD-VALUE"])
+def test_a_selected_safari_record_that_is_not_utf8_refuses_the_jar_by_name(
+    macos: None, tmp_path: Path, field: bytes
+) -> None:
+    data = binarycookies([*ROWS, Row("." + DOMAIN, "BAD-NAME", LEAK_MARKER + "BAD-VALUE", path="/BAD-PATH")])
+    path = _write(tmp_path / "Cookies.binarycookies", data.replace(field, field[:-1] + b"\xff"))
+    with pytest.raises(Undecryptable) as raised:
+        read("safari", domain=DOMAIN, profile=path)
+    assert [name[:7] for name in raised.value.names] == ["BAD-NAM"]
+    assert LEAK_MARKER not in str(raised.value)
+
+
+@pytest.mark.xfail(strict=True, reason="one record that is not UTF-8 refuses every domain")
+def test_a_safari_record_whose_domain_is_not_utf8_refuses_the_store(macos: None, tmp_path: Path) -> None:
+    data = binarycookies([*ROWS, Row(".BAD.example.org", "x", LEAK_MARKER)]).replace(b".BAD.", b".B\xffD.")
+    path = _write(tmp_path / "Cookies.binarycookies", data)
+    with pytest.raises(StoreUnreadable) as raised:
+        read("safari", domain=DOMAIN, profile=path)
+    assert LEAK_MARKER not in str(raised.value)
+
+
 def test_safari_is_macos_only(tmp_path: Path) -> None:
     with pytest.raises(Unsupported):
         read("safari", domain=DOMAIN, profile=tmp_path / "Cookies.binarycookies")
