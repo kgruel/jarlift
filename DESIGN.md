@@ -104,13 +104,19 @@ application can use any release of it.
 `uv lock --upgrade-package yt-dlp` and the suite: a failure there names what yt-dlp learned about a
 browser. It does not show a browser change that yt-dlp has not caught up with.
 
+The tests do not compare how yt-dlp reads Chromium's and Firefox's databases, where most of its fixes
+are. So a weekly workflow runs `./dev upstream --issue`, which opens an issue with the diff when yt-dlp's
+cookie module differs from the last reviewed commit, named in `scripts/ytdlp-cookies-reviewed`.
+
 ## What is tested where
 
 - Linux Chromium v10 and v11, meta versions 23 and 24, Firefox schemas 15 to 17, and Safari's file
   format run on every platform in CI against synthetic stores. The tests set `sys.platform` to
   `"linux"`, and replace the OS keyring with a stub that fails the test if it is reached.
-- **Run by hand, not in CI: the Secret Service.** On 2026-12-21, on Debian 13, Chromium 156 wrote v11
-  cookies with its key in gnome-keyring 48, and jarlift read them without `XDG_CURRENT_DESKTOP`.
+- **Run by hand, not in CI: the Secret Service.** `./dev live` has a real browser save cookies with its
+  key in a real gnome-keyring, and reads them without `XDG_CURRENT_DESKTOP`. Run it before a release that
+  changes how a store is read. On 2026-12-21, on Debian 13, it passed with Chromium 156, Chrome 159, Edge
+  159, and Brave 1.101.
 - **Untested on a real KDE desktop: KWallet.** The tests put scripts in place of `dbus-send` and
   `kwallet-query`.
 - **Run by hand, not in CI: the Keychain and Safari.** On 2026-12-21, on a Mac, jarlift read a real

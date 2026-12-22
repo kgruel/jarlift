@@ -1,0 +1,24 @@
+name: Watch yt-dlp's cookie module
+
+# GitHub turns a schedule off after 60 days without activity in a public repository. Turn it back on
+# with: gh workflow enable upstream.yml
+on:
+  schedule:
+    - cron: "23 14 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Open an issue if cookies.py changed since the last review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./dev upstream --issue
